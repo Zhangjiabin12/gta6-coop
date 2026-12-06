@@ -1359,6 +1359,12 @@ fn run_session(mut stream: TcpStream, cfg: &Config, client: bool) -> std::io::Re
         logf!("coop: asked CoopBody to delete the peer's body");
     }
     slot_left(PEER_SLOT.load(Ordering::Relaxed));
+    // §7.2: the save container is claimed only while the peer is connected
+    {
+        let mut names = SAVE_NAMES.lock().unwrap();
+        let me = PEER_NAME_LOCK.lock().unwrap().clone();
+        names.retain(|(n, _)| n != &me);
+    }
     // §7.3: a restore point for the client, taken from its last known pose
     if client {
         let pose = *OUT_POSE.lock().unwrap();

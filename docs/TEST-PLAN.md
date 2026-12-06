@@ -36,13 +36,18 @@ powershell -ExecutionPolicy Bypass -File D:\AAA\GTA6\_src\gta6-coop\tools\selfte
 packet  expected          found  result
 CREA    len=4    >=2      6      PASS
 SPWN    len=16   >=1      3      PASS
-POSE    len=20   >=10     86     PASS
+POSE    len=20   >=10     87     PASS
 KILL    len=4    >=1      3      PASS
+
+session   expected                result
+world     world keys from the peer PASS
+actors    mirrored actor announced PASS
 
 SELFTEST PASS - the plugin and CoopBody speak the same protocol
 ```
 
-四项全 PASS 才进游戏；任何一项 FAIL 说明插件与 CoopBody 的协议对不上，先修这个再谈画面。
+前四项是"插件 → CoopBody 的指令"，后两项是会话层（世界键交换、镜像 NPC 通告）。
+**六项全 PASS 才进游戏**；任何一项 FAIL 说明底层还没通，先修它再谈画面。
 
 可调参数：`-Port 27195`（假主机端口）、`-Plugins <plugins 目录>`、`-GameDir <larp 目录>`。
 

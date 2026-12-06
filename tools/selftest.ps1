@@ -67,6 +67,32 @@ foreach ($k in 'CREA', 'SPWN', 'POSE', 'KILL') {
   "{0,-7} len={1,-4} >={2,-4}   {3,-5}  {4}" -f $k, $expect[$k].len, $expect[$k].min, $n, $(if ($ok) { 'PASS' } else { 'FAIL' })
 }
 
+# --- session features: world keys and actor mirroring (separate runs, one action each) ---
+$hostLog = Join-Path $env:TEMP "coop-selftest-host.txt"
+Remove-Item $hostLog -Force -ErrorAction SilentlyContinue
+$h2 = Start-Process $bot -ArgumentList 'host',"127.0.0.1:$Port",'probe' -WorkingDirectory $GameDir -PassThru -WindowStyle Hidden -RedirectStandardOutput $hostLog
+Start-Sleep -Seconds 2
+$c1 = Start-Process $bot -ArgumentList "127.0.0.1:$Port",'probe','world1','world' -WorkingDirectory $GameDir -PassThru -WindowStyle Hidden
+Start-Sleep -Seconds 6
+Stop-Process -Id $c1.Id -Force -ErrorAction SilentlyContinue
+Start-Sleep -Milliseconds 500
+$c2 = Start-Process $bot -ArgumentList "127.0.0.1:$Port",'probe','actor1','actors' -WorkingDirectory $GameDir -PassThru -WindowStyle Hidden
+Start-Sleep -Seconds 6
+Stop-Process -Id $c2.Id -Force -ErrorAction SilentlyContinue
+Start-Sleep -Seconds 1
+Stop-Process -Id $h2.Id -Force -ErrorAction SilentlyContinue
+
+$hostText = if (Test-Path $hostLog) { Get-Content $hostLog -Raw } else { "" }
+$worldOk = $hostText -match 'world keys: \d+ entrie'
+$actorOk = $hostText -match 'actor herd of \d+ entit'
+Write-Host ""
+Write-Host "session   expected                result"
+Write-Host "--------  ----------------------  ------"
+"{0,-9} {1,-22} {2}" -f 'world', 'world keys from the peer', $(if ($worldOk) { 'PASS' } else { 'FAIL' })
+"{0,-9} {1,-22} {2}" -f 'actors', 'mirrored actor announced', $(if ($actorOk) { 'PASS' } else { 'FAIL' })
+if (-not $worldOk) { $fail++ }
+if (-not $actorOk) { $fail++ }
+
 Write-Host ""
 if ($fail -eq 0) { Write-Host "SELFTEST PASS - the plugin and CoopBody speak the same protocol" -ForegroundColor Green; exit 0 }
 Write-Host "SELFTEST FAIL ($fail item(s)) - see $cap" -ForegroundColor Red
