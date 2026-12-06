@@ -1127,7 +1127,7 @@ fn run_session(mut stream: TcpStream, cfg: &Config, client: bool) -> std::io::Re
                     pkt.extend_from_slice(&v.to_bits().to_le_bytes());
                 }
                 for _ in 0..3 {
-                    let _ = sock.send_to(&pkt, "127.0.0.1:27122");
+                    let _ = sock.send_to(&pkt, "127.0.0.1:27121");
                     std::thread::sleep(Duration::from_millis(60));
                 }
                 logf!("coop: told body_spawn the join place {:.1} {:.1} {:.1}", spawn.0, spawn.1, spawn.2);
@@ -1150,7 +1150,7 @@ fn run_session(mut stream: TcpStream, cfg: &Config, client: bool) -> std::io::Re
         if let Ok(sock) = std::net::UdpSocket::bind("127.0.0.1:0") {
             let magic: u32 = 0x4145_5243; // "CREA"
             for _ in 0..3 {
-                let _ = sock.send_to(&magic.to_le_bytes(), "127.0.0.1:27122");
+                let _ = sock.send_to(&magic.to_le_bytes(), "127.0.0.1:27121");
                 std::thread::sleep(Duration::from_millis(120));
             }
             logf!("coop: asked body_spawn for the peer's body (create packet sent)");
@@ -1296,17 +1296,6 @@ fn run_session(mut stream: TcpStream, cfg: &Config, client: bool) -> std::io::Re
                     peer.heading = f(12);
                     peer.have_pose = true;
                     peer.at_ms = now_ms();
-                    // hand the pose to CoopBody (ViceHook host, port 27122)
-                    {
-                        if let Ok(sock) = std::net::UdpSocket::bind("127.0.0.1:0") {
-                            let mut pkt = Vec::with_capacity(20);
-                            pkt.extend_from_slice(&0x4553_4F50u32.to_le_bytes());   // "POSE"
-                            for v in [peer.x, peer.y, peer.z, peer.heading] {
-                                pkt.extend_from_slice(&v.to_bits().to_le_bytes());
-                            }
-                            let _ = sock.send_to(&pkt, "127.0.0.1:27122");
-                        }
-                    }
                     // hand the pose to body_spawn.asi, which owns the body and its walking
                     {
                         static SOCK: Mutex<Option<std::net::UdpSocket>> = Mutex::new(None);
@@ -1319,7 +1308,7 @@ fn run_session(mut stream: TcpStream, cfg: &Config, client: bool) -> std::io::Re
                             for (i, v) in [peer.x, peer.y, peer.z, peer.heading].iter().enumerate() {
                                 buf[i * 4..i * 4 + 4].copy_from_slice(&v.to_bits().to_le_bytes());
                             }
-                            let _ = sock.send_to(&buf, "127.0.0.1:27122");
+                            let _ = sock.send_to(&buf, "127.0.0.1:27121");
                         }
                     }
                     if !FIRST_POSE.swap(true, Ordering::Relaxed) {
@@ -1501,14 +1490,6 @@ fn run_session(mut stream: TcpStream, cfg: &Config, client: bool) -> std::io::Re
     }
     PEER.lock().unwrap().connected = false;
     slot_left(PEER_SLOT.load(Ordering::Relaxed));
-    // tell CoopBody to delete the peer's body
-    if let Ok(sock) = std::net::UdpSocket::bind("127.0.0.1:0") {
-        for _ in 0..3 {
-            let _ = sock.send_to(&0x4C4C_494Bu32.to_le_bytes(), "127.0.0.1:27122");
-            std::thread::sleep(Duration::from_millis(40));
-        }
-        logf!("coop: asked CoopBody to delete the peer's body");
-    }
     // §7.3: a restore point for the client, taken from its last known pose
     if client {
         let pose = *OUT_POSE.lock().unwrap();
@@ -1649,11 +1630,6 @@ pub(crate) fn bring_peer() {
         tp.extend_from_slice(&v.to_bits().to_le_bytes());
     }
     OUT_MSG.lock().unwrap().push((msg::TP_TO_PEER, tp));
-    // the body belongs to body_spawn.asi: ask it to move the body to us
-    if let Ok(sock) = std::net::UdpSocket::bind("127.0.0.1:0") {
-        let _ = sock.send_to(&0x474E_5242u32.to_le_bytes(), "127.0.0.1:27122");
-        logf!("coop: asked body_spawn to bring the body to us");
-    }
     REQ_BRING.store(1, Ordering::Relaxed);
     log("coop: bring the peer, queued for the script thread");
 }
@@ -2073,14 +2049,7 @@ unsafe extern "system" fn script_main(_: *mut c_void) {
                             (bp[0], bp[1], bp[2])
                         } else {
                             let p = PEER.lock().unwrap();
-                            // a peer reporting a place far from the session spawn is not usable for the label
-                            let far = if let Some((sx, sy, _)) = *JOIN_AT.lock().unwrap() {
-                                (p.x - sx).powi(2) + (p.y - sy).powi(2) > 100.0 * 100.0
-                            } else { false };
-                            match (far, *JOIN_AT.lock().unwrap()) {
-                                (true, Some((sx, sy, sz))) => (sx, sy, sz),
-                                _ => (p.x, p.y, p.z),
-                            }
+                            (p.x, p.y, p.z)
                         }
                     };
                     (push)(pack_xy(px, py));
