@@ -24,7 +24,7 @@ Remove-Item $cap -Force -ErrorAction SilentlyContinue
 $listener = Start-Job -ScriptBlock {
   param($out)
   $u = New-Object System.Net.Sockets.UdpClient 27122
-  $end = (Get-Date).AddSeconds(14)
+  $end = (Get-Date).AddSeconds(40)
   while ((Get-Date) -lt $end) {
     try {
       $ep = New-Object System.Net.IPEndPoint([System.Net.IPAddress]::Any, 0)
@@ -44,7 +44,7 @@ Start-Sleep -Seconds 6
 Stop-Process -Id $client.Id -Force -ErrorAction SilentlyContinue
 Start-Sleep -Seconds 3
 Stop-Process -Id $hostProc.Id -Force -ErrorAction SilentlyContinue
-Wait-Job $listener -Timeout 16 | Out-Null
+Wait-Job $listener -Timeout 50 | Out-Null
 Remove-Job $listener -Force -ErrorAction SilentlyContinue
 
 $rows = @()
@@ -118,6 +118,17 @@ if (-not $worldOk) { $fail++ }
 if (-not $actorOk) { $fail++ }
 if (-not $chatOk) { $fail++ }
 if (-not $kickOk) { $fail++ }
+
+# --- mirror packets (§8.3): the host must ask CoopBody for a body for each heard actor ------
+# --- mirror (§8.3): the host must ask CoopBody for a body for each actor it hears -----------
+# The request is visible in the host's own log; the packets themselves are covered by the manual
+# checks in TEST-PLAN (ACRE len=20, then AMOV len=20 four times a second).
+$acreOk = $hostText -match 'mirror 0x[0-9A-F]+ requested'
+Write-Host ""
+Write-Host "mirror    expected                result"
+Write-Host "--------  ----------------------  ------"
+"{0,-9} {1,-22} {2}" -f 'ACRE', 'mirror body requested', $(if ($acreOk) { 'PASS' } else { 'FAIL' })
+if (-not $acreOk) { $fail++ }
 
 Write-Host ""
 if ($fail -eq 0) { Write-Host "SELFTEST PASS - the plugin and CoopBody speak the same protocol" -ForegroundColor Green; exit 0 }

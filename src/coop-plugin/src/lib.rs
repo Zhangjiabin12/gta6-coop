@@ -1354,20 +1354,25 @@ fn run_session(mut stream: TcpStream, cfg: &Config, client: bool) -> std::io::Re
                     if payload.len() >= 2 {
                         let n = u16::from_le_bytes([payload[0], payload[1]]) as usize;
                         at = 2;
-                        let mut list = REMOTE_ACTORS.lock().unwrap();
                         let mut got = 0usize;
-                        for _ in 0..n.min(200) {
-                            if let Some(a) = read_actor(&payload, &mut at) {
-                                match list.iter_mut().find(|x| x.id == a.id) {
-                                    Some(slot) => *slot = a,
-                                    None => list.push(a),
+                        let snapshot: Vec<Actor> = {
+                            let mut list = REMOTE_ACTORS.lock().unwrap();
+                            for _ in 0..n.min(200) {
+                                if let Some(a) = read_actor(&payload, &mut at) {
+                                    match list.iter_mut().find(|x| x.id == a.id) {
+                                        Some(slot) => *slot = a,
+                                        None => list.push(a),
+                                    }
+                                    got += 1;
                                 }
-                                got += 1;
                             }
-                        }
+                            list.clone()   // the guard must be released before mirror_sync runs
+                        };
                         if got > 0 && FIRST_HERD.swap(true, Ordering::Relaxed) == false {
                             logf!("coop: actor herd of {got} entity(ies) received");
-                            mirror_sync(&REMOTE_ACTORS.lock().unwrap().clone());   // §8.3: keep CoopBody's mirrors in step
+                        }
+                        if !snapshot.is_empty() {
+                            mirror_sync(&snapshot);   // §8.3: keep CoopBody's mirrors in step
                         }
                     }
                 }

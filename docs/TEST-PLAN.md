@@ -66,11 +66,14 @@ actors    mirrored actor announced PASS
 chat      message delivered      PASS
 kick      peer told to leave     PASS
 
+mirror    expected                result
+ACRE      mirror body requested  PASS
+
 SELFTEST PASS - the plugin and CoopBody speak the same protocol
 ```
 
 前四项是"插件 → CoopBody 的指令"，后四项是会话层（世界键、镜像 NPC、聊天、踢人）（世界键交换、镜像 NPC 通告）。
-**八项全 PASS 才进游戏**；任何一项 FAIL 说明底层还没通，先修它再谈画面。
+**九项全 PASS 才进游戏**；任何一项 FAIL 说明底层还没通，先修它再谈画面。
 
 可调参数：`-Port 27195`（假主机端口）、`-Plugins <plugins 目录>`、`-GameDir <larp 目录>`。
 
