@@ -430,9 +430,14 @@ void main() {
                 Vector3 t{}; t.x = g_pose.x; t.y = g_pose.y; t.z = g_pose.z;
                 ENTITY::SET_ENTITY_COORDS(e, t, FALSE, FALSE, FALSE, TRUE, -1.0f);
             } else if (d2 > 4.0f) {
-                Vector3 walk{}; walk.x = g_pose.x; walk.y = g_pose.y; walk.z = g_pose.z;
-                Entity none{};
-                TASK::TASK_GO_TO_COORD_ANY_MEANS(e, walk, 2.0f, none, FALSE, 0, 2.0f);
+                // re-tasking every tick fights the ped's own walk task: once every 250 ms is enough
+                static unsigned long long last_walk = 0;
+                if (GetTickCount64() - last_walk > 250) {
+                    last_walk = GetTickCount64();
+                    Vector3 walk{}; walk.x = g_pose.x; walk.y = g_pose.y; walk.z = g_pose.z;
+                    Entity none{};
+                    TASK::TASK_GO_TO_COORD_ANY_MEANS(e, walk, 2.0f, none, FALSE, 0, 2.0f);
+                }
             }
         }
         // if the game took the body away, forget it so the next CREA makes a new one

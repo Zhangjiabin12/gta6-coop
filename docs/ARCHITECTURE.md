@@ -24,6 +24,13 @@
 - **coop.asi → CoopBody.asi**：UDP 127.0.0.1:27122，报文 `CREA` / `SPWN` / `POSE` / `KILL`。
 - **CoopBody.asi → coop.asi**：UDP 127.0.0.1:27123，报文 `BODY`（身体真实坐标，供名字标签使用）。
 
+## 身体驱动的频率
+
+- 位姿每收到一包就更新（插件侧 35% 插值，见 §5.2）；
+- CoopBody 对 4 m 内的目标**每 250 ms** 才下一次 `TASK_GO_TO_COORD_ANY_MEANS`
+  （每帧重下会和 ped 自己的行走任务打架，表现为原地抽搐）；
+- 超过 20 m 直接 `SET_ENTITY_COORDS` 瞬移，超过 100 m 的位姿整体忽略。
+
 ## 坐标规则
 
 - 集合点（spawn）由主机在面板里设定，写入 `coop-spawn.txt`，加入时通过 `SPWN` 下发；
