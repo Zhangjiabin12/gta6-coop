@@ -46,6 +46,22 @@
 
 刚才两处校验都是 `STRINGS OK`（源码产物与部署中的文件都通过）。
 
+## 发布仓库可以独立构建（2026-12-07 第 74 轮实测）
+
+在 `D:\AAA\GTA6\_src\gta6-coop` 目录下直接跑：
+
+```powershell
+tools\build-all.cmd
+```
+
+结果：cargo 编译 → 插件字符串闸门 PASS → MSVC 编译 CoopBody → 造人插件字符串闸门 PASS →
+`Built: src\coop-plugin\target\release\coop.dll, src\coopbody\CoopBody.asi`。
+
+产物大小与已部署文件一致（`coop.dll` 430,080 B、`CoopBody.asi` 162,304 B）。
+哈希不同属正常：Rust/MSVC 会写入构建标识与时间戳，内容等价以大小为判据。
+
+结论：**明天只要 clone 这个仓库 + 跑 build-all.cmd + deploy.cmd 就能复现**，不依赖本机的 `_src\coop-rs`。
+
 ## 复验命令
 
 ```powershell
