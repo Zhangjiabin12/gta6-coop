@@ -137,6 +137,46 @@ bool g_want = false;
 bool g_have = false;
 unsigned long long g_body[2] = {0, 0};
 
+// §8.3: mirrored actors — one local ped per actor id reported by the peer
+constexpr int kMaxMirrors = 24;
+struct Mirror {
+    unsigned int id = 0;
+    unsigned long long e[2] = {0, 0};
+    float pos[3] = {0, 0, 0};
+};
+Mirror g_mirrors[kMaxMirrors];
+
+struct PendingActor {
+    unsigned int id = 0;
+    float pos[3] = {0, 0, 0};
+};
+PendingActor g_pendingActors[kMaxMirrors];
+
+Mirror* findMirror(unsigned int id) {
+    for (auto& m : g_mirrors)
+        if (m.id == id) return &m;
+    return nullptr;
+}
+
+Mirror* freeMirror() {
+    for (auto& m : g_mirrors)
+        if (m.id == 0) return &m;
+    return nullptr;
+}
+
+void dropMirror(Mirror* m) {
+    if (!m) return;
+    Entity e{};
+    e.a = m->e[0];
+    e.b = m->e[1];
+    if (e.a || e.b) {
+        Entity ref = e;
+        ENTITY::DELETE_ENTITY(reinterpret_cast<Any>(&ref));
+    }
+    m->id = 0;
+    m->e[0] = m->e[1] = 0;
+}
+
 unsigned long long invoke1(std::uint64_t hash, std::uint64_t a) {
     nativeInit(hash); nativePush64(a);
     const unsigned long long* r = nativeCall();
@@ -236,6 +276,59 @@ void spawnBody() {
     logf("task still running after 300 frames");
 }
 
+// defined further down; the mirror loop above needs it
+
+// The Kerosene route, factored out: create one ped and hand back its two reference cells.
+// Everything here runs in the ViceHook script fiber (callers are in the main loop).
+bool makePedAt(std::uint64_t model, float x, float y, float z, float heading, unsigned long long out[2]) {
+    out[0] = out[1] = 0;
+    const std::uintptr_t base = ImageBase();
+    if (!base) { logf("makePedAt: no game image"); return false; }
+    if (!loadModel(model, 240)) { logf("makePedAt: model 0x%016llX did not load", (unsigned long long)model); return false; }
+    const std::uint64_t prog = currentProgram(base);
+    if (!prog) { logf("makePedAt: no script program on any TLS slot"); return false; }
+    const std::uint32_t token = tokenFor(prog, kPedTaskHash);
+    if (!token) { logf("makePedAt: this program has no ped task type"); return false; }
+
+    std::uint64_t cells[14] = {};
+    cells[0] = model;
+    float pos[4] = {x, y, z, 0.0f};
+    std::memcpy(&cells[1], pos, 16);
+    std::memcpy(&cells[3], &heading, 4);
+    cells[4] = 1; cells[6] = 1;
+    cells[9] = (std::uint32_t)-15793149;
+    cells[10] = 1;
+    cells[13] = token;
+
+    nativeInit(kCreatePed);
+    for (std::uint64_t c : cells) nativePush64(c);
+    const unsigned long long* r = nativeCall();
+    const std::uint64_t task = r ? *r : 0;
+    if (!readable(task, 0x40)) { logf("makePedAt: create native returned no task"); return false; }
+
+    std::uint64_t holder[4] = {};
+    ((void(*)(void*, void*))(base + kPinRva))(holder, (void*)task);
+    const std::uint32_t handle = (std::uint32_t)holder[0];
+    if (!handle) { logf("makePedAt: could not hold the task"); return false; }
+    for (int f = 0; f < 300; ++f) {
+        const std::uint64_t at2 = resolveStrong(handle);
+        if (at2 && readable(at2, 0x40)) {
+            const std::uint64_t* q = (const std::uint64_t*)at2;
+            if (((q[2] >> 16) & 0xFF) == 5) {
+                ((void(*)(void*, void*))(base + kUnpinRva))(holder, nullptr);
+                if (q[4]) { logf("makePedAt: game refused the create (err %llu)", (unsigned long long)q[4]); return false; }
+                out[0] = q[5];
+                out[1] = q[6];
+                return (out[0] || out[1]);
+            }
+        }
+        WAIT(0);
+    }
+    logf("makePedAt: task still running after 300 frames");
+    return false;
+}
+
+
 void main() {
     loadModelChoice();
     logf("CoopBody up (ViceHook host), model 0x%016llX", (unsigned long long)g_model);
@@ -284,6 +377,27 @@ void main() {
             std::memcpy(v, buf + 4, 16);
             g_pose = Vec3{v[0], v[1], v[2]};
             g_havePose = true;
+        } else if (n == 20 && std::memcmp(buf, "ACRE", 4) == 0) {
+            unsigned int id = 0; float v[3] = {};
+            std::memcpy(&id, buf + 4, 4); std::memcpy(v, buf + 8, 12);
+            if (id && !findMirror(id)) {
+                for (auto& p : g_pendingActors) {
+                    if (p.id == id) p.id = 0;
+                    if (p.id == 0) { p.id = id; std::memcpy(p.pos, v, 12); break; }
+                }
+            }
+        } else if (n == 20 && std::memcmp(buf, "AMOV", 4) == 0) {
+            unsigned int id = 0; float v[3] = {};
+            std::memcpy(&id, buf + 4, 4); std::memcpy(v, buf + 8, 12);
+            if (Mirror* m = findMirror(id)) {
+                std::memcpy(m->pos, v, 12);
+                Entity e{}; e.a = m->e[0]; e.b = m->e[1];
+                Vector3 t{}; t.x = v[0]; t.y = v[1]; t.z = v[2];
+                ENTITY::SET_ENTITY_COORDS(e, t, FALSE, FALSE, FALSE, TRUE, -1.0f);
+            }
+        } else if (n == 8 && std::memcmp(buf, "ADEL", 4) == 0) {
+            unsigned int id = 0; std::memcpy(&id, buf + 4, 4);
+            dropMirror(findMirror(id));
         } else if (n == 16 && std::memcmp(buf, "SPWN", 4) == 0) {
             std::memcpy(&g_spawn, buf + 4, 12);
             g_haveSpawn = true;
@@ -333,6 +447,28 @@ void main() {
             float v[3] = {c.x, c.y, c.z};
             std::memcpy(pkt + 4, v, 12);
             sendto(out, pkt, 16, 0, (sockaddr*)&to, sizeof(to));
+        }
+        // §8.3: make at most one mirror per tick, so packet handling stays responsive
+        for (auto& p : g_pendingActors) {
+            if (p.id == 0) continue;
+            Mirror* slot = freeMirror();
+            if (!slot) { p.id = 0; break; }
+            unsigned long long made2[2] = {0, 0};
+            const bool okMade = makePedAt(g_model, p.pos[0], p.pos[1], p.pos[2], 0.0f, made2);
+            const unsigned long long madeLo = made2[0], madeHi = made2[1];
+            if (okMade && (madeLo || madeHi)) {
+                slot->id = p.id; slot->e[0] = madeLo; slot->e[1] = madeHi;
+                std::memcpy(slot->pos, p.pos, 12);
+                Entity e{}; e.a = madeLo; e.b = madeHi;
+                ENTITY::SET_ENTITY_AS_MISSION_ENTITY(e, TRUE, TRUE);
+                ENTITY::SET_ENTITY_VISIBLE(e, TRUE);
+                logf("mirror 0x%X created at %.1f %.1f %.1f", p.id, p.pos[0], p.pos[1], p.pos[2]);
+            } else {
+                static bool said = false;
+                if (!said) { said = true; logf("mirror create failed (model 0x%016llX)", (unsigned long long)g_model); }
+            }
+            p.id = 0;
+            break;
         }
         if (g_want && !g_have) {
             g_want = false;

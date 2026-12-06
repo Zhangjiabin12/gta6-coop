@@ -229,6 +229,29 @@ CoopBody.log:  body deleted (peer left)
 
 ---
 
+## 8. 实体同步（镜像 NPC）
+
+**操作**：主机进游戏，客机连上（`coopbot` 或真实客户端均可）。
+
+通过标准（`shvi.log`）：
+
+```
+coop: N ped(s) within 150 m became actors (§8.1)     ← 客机侧采集到附近 ped
+coop: actor herd of N entity(ies) received            ← 主机侧收到人偶表
+coop: mirror 0x… requested at x y                       ← 主机向 CoopBody 要镜像
+```
+
+`CoopBody.log`：
+
+```
+mirror 0x… created at x y z
+```
+
+判定：主机世界里应该出现与客机附近**数量相当**的 ped（都用 `CoopBody.model` 指定的模型），
+客机走远后它们会被 `ADEL` 删掉。
+
+限制：镜像模型统一用 `CoopBody.model`（没有类别→模型表），所以外观不对；数量上限 24。
+
 ## 附：测完把日志打包
 
 ```powershell

@@ -1340,6 +1340,7 @@ fn run_session(mut stream: TcpStream, cfg: &Config, client: bool) -> std::io::Re
                         }
                         if got > 0 && FIRST_HERD.swap(true, Ordering::Relaxed) == false {
                             logf!("coop: actor herd of {got} entity(ies) received");
+                            mirror_sync(&REMOTE_ACTORS.lock().unwrap().clone());   // §8.3: keep CoopBody's mirrors in step
                         }
                     }
                 }
@@ -1625,6 +1626,43 @@ pub(crate) fn rebuild_body() {
     REQ_REBUILD.store(1, Ordering::Relaxed);
     log("coop: body rebuild queued");
 }
+
+/// §8.3: keep CoopBody's mirrored actors in step with the herd we received.
+/// ACRE creates, AMOV moves, ADEL deletes — all on 127.0.0.1:27122.
+fn mirror_sync(actors: &[Actor]) {
+    static MIRROR_IDS: Mutex<Vec<u64>> = Mutex::new(Vec::new());
+    let Ok(sock) = std::net::UdpSocket::bind("127.0.0.1:0") else { return };
+    let mut known = MIRROR_IDS.lock().unwrap();
+    let mut alive: Vec<u64> = Vec::new();
+    for a in actors {
+        let id = (a.id & 0xFFFF_FFFF) as u32;
+        if id == 0 { continue; }
+        let mut pkt = Vec::with_capacity(20);
+        if known.contains(&a.id) {
+            pkt.extend_from_slice(&0x564F_4D41u32.to_le_bytes());   // "AMOV"
+        } else {
+            pkt.extend_from_slice(&0x4552_4341u32.to_le_bytes());   // "ACRE"
+            known.push(a.id);
+            logf!("coop: mirror 0x{id:X} requested at {:.1} {:.1}", a.pos[0], a.pos[1]);
+        }
+        pkt.extend_from_slice(&id.to_le_bytes());
+        for v in [a.pos[0], a.pos[1], a.pos[2]] {
+            pkt.extend_from_slice(&v.to_bits().to_le_bytes());
+        }
+        let _ = sock.send_to(&pkt, "127.0.0.1:27122");
+        alive.push(a.id);
+    }
+    // anything we mirrored that is no longer in the herd goes away
+    let gone: Vec<u64> = known.iter().copied().filter(|id| !alive.contains(id)).collect();
+    for id in gone {
+        let mut pkt = Vec::with_capacity(8);
+        pkt.extend_from_slice(&0x4C45_4441u32.to_le_bytes());   // "ADEL"
+        pkt.extend_from_slice(&((id & 0xFFFF_FFFF) as u32).to_le_bytes());
+        let _ = sock.send_to(&pkt, "127.0.0.1:27122");
+    }
+    known.retain(|id| alive.contains(id));
+}
+
 
 unsafe extern "system" fn script_main(_: *mut c_void) {
     logf!("coop: v2 (Rust) up — one TCP link, frames, X25519 + ChaCha20-Poly1305, ghost body");

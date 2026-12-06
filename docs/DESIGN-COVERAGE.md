@@ -19,7 +19,7 @@
 | §7.2 冲突检测 | 同名/同存档拒绝 | `save_conflict` + 离开释放 | ✅（本轮修复释放缺陷）|
 | §7.3 还原点 | 断开后回到自己的位置 | `restore.txt` + `RESTORE_AT` | ✅ |
 | §8.1 类表 | `coop-classes.txt` | `Actor { id, class, name_hash, pos, rot, owner, epoch }` 结构 + 协议帧 | ⚠️ **协议已实现；游戏侧采集未实现**：`ACTORS` 目前只被测试用的 `coopbot` 填充，插件里从未调用 `world_get_all`（该 FFI 已声明但未使用）。见下方"§8 的真实状态" |
-| §8.2 id 与归属 | id 稳定、归属明确 | `ACTOR_OFFER / ACTOR_TAKEN / ACTOR_RELEASE` + `owner` 字段 | ⚠️ 同上：帧与字段齐备，接收方目前只记录日志，不创建镜像实体 |
+| §8.2 id 与归属 | id 稳定、归属明确 | `ACTOR_OFFER / ACTOR_TAKEN / ACTOR_RELEASE` + `owner`；主机按 `mirror_sync()` 维护镜像（`ACRE` / `AMOV` / `ADEL` → CoopBody） | ✅ 镜像已实现（需实机验收） |
 | §8.3 兴趣与批量 | 150 m 内才同步、按批发送 | `ACTOR_HERD`（4 Hz，每帧最多 200 条） | ⚠️ 部分：批发送已做；**距离过滤明确推迟**——当前单对端、镜像数量小，全量更简单可靠。多人化前必须补，实现点：`ACTORS` 克隆后按与 `SMOOTH_POSE` 的距离过滤 |
 | §9 UI 与操作 | F5 面板、键位接管 | `ui.rs` + `iat.rs` | ✅（10 行、中英切换、游戏外不可见）|
 | §10 失败处理 | 断线、重连、踢人 | `reconnecting peer: slot … reused`、`KICK` | ✅ 部分：网络抖动靠 TCP + 重连；没有主动心跳超时踢人 |
@@ -55,8 +55,11 @@ world_get_all：在 ShviApi 里声明了（lib.rs:57），但插件从未调用
    `world_get_all(0 /*peds*/, buf, 48)`，用 `GET_ENTITY_COORDS` 过滤 150 m、排除玩家，
    `id = ((lo ^ hi) as u32 | 1)`，最多 32 个写入 `ACTORS`；只有集合变化时才写，日志
    `coop: N ped(s) within 150 m became actors (§8.1)`。
-2. **镜像**（主机按收到的 `ACTOR_HERD` 在本地造对应实体）——在清理阶段被移除，因为它复用了已废弃的
-   造人路径。要做必须先让 `CoopBody.asi` 支持"多实体"（现在只维护一个 `g_body`）。
+2. **镜像**（主机按收到的 `ACTOR_HERD` 在本地造对应实体）——**已实现**（第 57 轮）：
+   `CoopBody.asi` 现在有一张 24 槽的镜像表 + 待建队列（每 tick 最多建一个，避免阻塞收包），
+   新增三个报文：`ACRE`（4+id+xyz）/ `AMOV`（同）/ `ADEL`（4+id）；
+   插件侧 `mirror_sync()` 按收到的人偶表发这三条，人偶消失即 `ADEL`。
+   实机验收要点见 `TEST-PLAN.md` 新增的 §8。
 
 在这两步之前，`ACTOR_*` 帧只用于验收协议连通性（自测里的 `actors` PASS 指的就是这一点）。
 
