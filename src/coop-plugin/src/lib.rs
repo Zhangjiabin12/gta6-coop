@@ -337,6 +337,10 @@ struct SlotEntry {
 static SLOTS: Mutex<Vec<(u32, SlotEntry)>> = Mutex::new(Vec::new());
 static PEER_SLOT: AtomicU32 = AtomicU32::new(1);
 
+/// §8.3: actor ids already asked for. Cleared when the peer leaves, otherwise a reconnecting
+/// peer would get AMOV for mirrored bodies that no longer exist.
+static MIRROR_IDS: Mutex<Vec<u64>> = Mutex::new(Vec::new());
+
 pub(crate) fn slot_admit(slot: u32, name: &str) {
     let mut slots = SLOTS.lock().unwrap();
     match slots.iter_mut().find(|(s, _)| *s == slot) {
@@ -1473,6 +1477,7 @@ fn run_session(mut stream: TcpStream, cfg: &Config, client: bool) -> std::io::Re
             std::thread::sleep(Duration::from_millis(40));
         }
         logf!("coop: asked CoopBody to delete the peer's body");
+        MIRROR_IDS.lock().unwrap().clear();   // CoopBody dropped them with the body
     }
     slot_left(PEER_SLOT.load(Ordering::Relaxed));
     *BODY_POS.lock().unwrap() = None;
@@ -1662,7 +1667,6 @@ pub(crate) fn rebuild_body() {
 /// §8.3: keep CoopBody's mirrored actors in step with the herd we received.
 /// ACRE creates, AMOV moves, ADEL deletes — all on 127.0.0.1:27122.
 fn mirror_sync(actors: &[Actor]) {
-    static MIRROR_IDS: Mutex<Vec<u64>> = Mutex::new(Vec::new());
     let Ok(sock) = std::net::UdpSocket::bind("127.0.0.1:0") else { return };
     let mut known = MIRROR_IDS.lock().unwrap();
     let mut alive: Vec<u64> = Vec::new();
