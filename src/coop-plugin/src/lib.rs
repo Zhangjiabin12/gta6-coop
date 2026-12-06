@@ -2410,4 +2410,74 @@ mod frame_tests {
             Ok(_) => panic!("nothing was sent, so nothing can be read"),
         }
     }
+
+    /// §2.3: a sealed frame must come back bit-identical, and the nonce counter must advance so two
+    /// identical payloads do not produce the same ciphertext.
+    #[test]
+    fn sealed_frames_round_trip() {
+        use chacha20poly1305::{aead::KeyInit, ChaCha20Poly1305};
+        let key = chacha20poly1305::Key::from_slice(&[7u8; 32]);
+        let cipher = ChaCha20Poly1305::new(key);
+        let mut send = Seal {
+            send: cipher.clone(),
+            recv: cipher.clone(),
+            send_nonce_prefix: [1, 2, 3, 4, 5, 6, 7, 8],
+            recv_nonce_prefix: [1, 2, 3, 4, 5, 6, 7, 8],
+            send_counter: 0,
+            recv_counter: 0,
+        };
+        let mut recv = Seal {
+            send: cipher.clone(),
+            recv: cipher.clone(),
+            send_nonce_prefix: [1, 2, 3, 4, 5, 6, 7, 8],
+            recv_nonce_prefix: [1, 2, 3, 4, 5, 6, 7, 8],
+            send_counter: 0,
+            recv_counter: 0,
+        };
+        let (mut w, mut r) = pair();
+        r.set_read_timeout(Some(Duration::from_millis(500))).unwrap();
+
+        write_frame(&mut w, Some(&mut send), 0x0200, b"pose-1").unwrap();
+        write_frame(&mut w, Some(&mut send), 0x0200, b"pose-1").unwrap();
+
+        let (k1, p1) = read_frame(&mut r, Some(&mut recv)).unwrap();
+        let (k2, p2) = read_frame(&mut r, Some(&mut recv)).unwrap();
+        assert_eq!((k1, p1.as_slice()), (0x0200, &b"pose-1"[..]));
+        assert_eq!((k2, p2.as_slice()), (0x0200, &b"pose-1"[..]));
+        assert_eq!(send.send_counter, 2, "the sender must advance its nonce");
+        assert_eq!(recv.recv_counter, 2, "and so must the receiver");
+    }
+
+    /// A frame sealed for one type must not be accepted as another: the type is the AAD.
+    #[test]
+    fn the_frame_type_is_authenticated() {
+        use chacha20poly1305::{aead::KeyInit, ChaCha20Poly1305};
+        let key = chacha20poly1305::Key::from_slice(&[9u8; 32]);
+        let cipher = ChaCha20Poly1305::new(key);
+        let mut send = Seal {
+            send: cipher.clone(), recv: cipher.clone(),
+            send_nonce_prefix: [0; 8], recv_nonce_prefix: [0; 8],
+            send_counter: 0, recv_counter: 0,
+        };
+        let mut recv = Seal {
+            send: cipher.clone(), recv: cipher.clone(),
+            send_nonce_prefix: [0; 8], recv_nonce_prefix: [0; 8],
+            send_counter: 0, recv_counter: 0,
+        };
+        let (mut w, mut r) = pair();
+        r.set_read_timeout(Some(Duration::from_millis(500))).unwrap();
+        write_frame(&mut w, Some(&mut send), 0x0300, b"chat").unwrap();
+
+        // read the raw frame, flip the type, and try to open it
+        let (kind, payload) = read_frame(&mut r, None).unwrap();
+        assert_eq!(kind, 0x0300);
+        let mut tampered = kind.to_le_bytes();
+        tampered[0] ^= 0xFF;
+        let nonce = nonce12(&recv.recv_nonce_prefix, 0);
+        let opened = recv.recv.decrypt(&nonce, chacha20poly1305::aead::Payload {
+            msg: &payload,
+            aad: &tampered,
+        });
+        assert!(opened.is_err(), "a different frame type must fail the tag");
+    }
 }

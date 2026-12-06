@@ -48,11 +48,13 @@ Get-ChildItem D:\AAA\GTA6\_dl\larp\bin\shvi\plugins -Filter 'coop.asi' | Select 
 cargo test --release --manifest-path D:\AAA\GTA6\_src\coop-rs\Cargo.toml
 ```
 
-两项，验证协议层最容易出错的地方：
+四项，覆盖协议层最容易出错的地方：
 
 ```
-test frame_tests::a_split_frame_is_read_whole    ... ok     一个帧分两片到达也能完整读出
-test frame_tests::an_empty_socket_returns_would_block ... ok  没有数据时立刻返回，不卡住发送
+test frame_tests::a_split_frame_is_read_whole           ... ok   一个帧分两片到达也能完整读出
+test frame_tests::an_empty_socket_returns_would_block   ... ok   没有数据时立刻返回，不卡住发送
+test frame_tests::sealed_frames_round_trip              ... ok   加密帧往返一致，nonce 计数器推进
+test frame_tests::the_frame_type_is_authenticated       ... ok   帧类型是 AAD，改一个字节就解不开
 ```
 
 ## 0.5 协议自测（不需要游戏，10 秒）
