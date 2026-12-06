@@ -18,8 +18,8 @@
 | §7.1 目录隔离 | 各自存档互不写入 | `save_part` 只记录不覆盖 | ✅ |
 | §7.2 冲突检测 | 同名/同存档拒绝 | `save_conflict` + 离开释放 | ✅（本轮修复释放缺陷）|
 | §7.3 还原点 | 断开后回到自己的位置 | `restore.txt` + `RESTORE_AT` | ✅ |
-| §8.1 类表 | `coop-classes.txt` | `actors` 结构（id/class/name_hash） | ✅ |
-| §8.2 id 与归属 | id 稳定、归属明确 | `ACTOR_OFFER/TAKEN/RELEASE` + `owner` | ✅ |
+| §8.1 类表 | `coop-classes.txt` | `Actor { id, class, name_hash, pos, rot, owner, epoch }` 结构 + 协议帧 | ⚠️ **协议已实现；游戏侧采集未实现**：`ACTORS` 目前只被测试用的 `coopbot` 填充，插件里从未调用 `world_get_all`（该 FFI 已声明但未使用）。见下方"§8 的真实状态" |
+| §8.2 id 与归属 | id 稳定、归属明确 | `ACTOR_OFFER / ACTOR_TAKEN / ACTOR_RELEASE` + `owner` 字段 | ⚠️ 同上：帧与字段齐备，接收方目前只记录日志，不创建镜像实体 |
 | §8.3 兴趣与批量 | 150 m 内才同步、按批发送 | `ACTOR_HERD`（4 Hz，每帧最多 200 条） | ⚠️ 部分：批发送已做；**距离过滤明确推迟**——当前单对端、镜像数量小，全量更简单可靠。多人化前必须补，实现点：`ACTORS` 克隆后按与 `SMOOTH_POSE` 的距离过滤 |
 | §9 UI 与操作 | F5 面板、键位接管 | `ui.rs` + `iat.rs` | ✅（10 行、中英切换、游戏外不可见）|
 | §10 失败处理 | 断线、重连、踢人 | `reconnecting peer: slot … reused`、`KICK` | ✅ 部分：网络抖动靠 TCP + 重连；没有主动心跳超时踢人 |
@@ -38,3 +38,27 @@
 - 已实机验证：造身体（04:33 日志：`created 0x…`、`visible + passive`）
 - 自动验证：协议四报文、世界键、actor herd（`tools/selftest.ps1`）
 - 待实机：名字、跟随、离开删除、面板逐行
+
+
+## §8 的真实状态（2026-12-07 第 55 轮核实）
+
+用检索确认，不是推测：
+
+```
+ACTORS 的写入点：只有 lib.rs:2045，位于 coopbot 的 "actors"/"actors_far" 测试动作里
+world_get_all：在 ShviApi 里声明了（lib.rs:57），但插件从未调用
+```
+
+所以"实体同步"当前是**协议完整、数据来源为空**：
+
+1. **采集**（客户端把附近 NPC 变成 `Actor`）——未实现。实现要点：在脚本回调里按 1 Hz 调
+   `world_get_all(0 /*peds*/, buf, 64)`，用 `GET_ENTITY_COORDS` 过滤 150 m 内的实体，排除玩家自己，
+   `id` 取 `(lo ^ hi) | 1`，写进 `ACTORS`。这样 §8.3 的兴趣半径天然成立（不在半径内根本不入表）。
+2. **镜像**（主机按收到的 `ACTOR_HERD` 在本地造对应实体）——在清理阶段被移除，因为它复用了已废弃的
+   造人路径。要做必须先让 `CoopBody.asi` 支持"多实体"（现在只维护一个 `g_body`）。
+
+在这两步之前，`ACTOR_*` 帧只用于验收协议连通性（自测里的 `actors` PASS 指的就是这一点）。
+
+## 结论
+
+单对端联机（§1–§7、§9）已具备；§8 是将来多人/世界同步的基础，**目前是骨架**，文档如实标注，避免被当成已完成。
