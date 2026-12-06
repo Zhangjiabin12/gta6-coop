@@ -545,6 +545,8 @@ static STOP: AtomicBool = AtomicBool::new(false);
 static ROLE_CLIENT: AtomicBool = AtomicBool::new(false);
 static PEER_NAME_LOCK: Mutex<String> = Mutex::new(String::new());
 static KICK_REQ: AtomicBool = AtomicBool::new(false);
+/// test hook: the fake host kicks whoever joins, this many ms after the link is up
+static KICK_AFTER_MS: AtomicU64 = AtomicU64::new(0);
 static FIRST_POSE: AtomicBool = AtomicBool::new(false);
 static FIRST_HERD: AtomicBool = AtomicBool::new(false);
 static POSE_PROVED: AtomicBool = AtomicBool::new(false);
@@ -1008,6 +1010,7 @@ fn run_session(mut stream: TcpStream, cfg: &Config, client: bool) -> std::io::Re
 
     logf!("coop: link up ({} role) — exchanging poses", if client { "client" } else { "host" });
     PEER.lock().unwrap().connected = true;
+    let link_up_ms: u64 = now_ms();   // the kick test hook counts from here
     // tell CoopBody.asi to make the peer's body (auto creation is off in its ini)
     {
         if let Ok(sock) = std::net::UdpSocket::bind("127.0.0.1:0") {
@@ -2103,7 +2106,15 @@ pub fn client_probe(addr: &str, passphrase: &str, name: &str, action: Option<&st
 }
 
 /// A headless host for testing on one machine (no game): the same listener and handshake.
-pub fn server_probe(addr: &str, passphrase: &str) {
+pub fn server_probe(addr: &str, passphrase: &str, kick_after_ms: u64) {
+    if kick_after_ms > 0 {
+        // test hook: kick whoever joins, a few seconds after the link is up
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(kick_after_ms));
+            KICK_REQ.store(true, Ordering::Relaxed);
+            println!("test hook: kick requested");
+        });
+    }
     let cfg = Config {
         host_mode: true,
         addr: addr.to_string(),

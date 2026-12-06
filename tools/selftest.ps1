@@ -67,6 +67,21 @@ foreach ($k in 'CREA', 'SPWN', 'POSE', 'KILL') {
   "{0,-7} len={1,-4} >={2,-4}   {3,-5}  {4}" -f $k, $expect[$k].len, $expect[$k].min, $n, $(if ($ok) { 'PASS' } else { 'FAIL' })
 }
 
+# --- kick phase: the host asks the peer to leave, the peer must report it -------------------
+$kickLog = Join-Path $env:TEMP "coop-selftest-kick-host.txt"
+$kickCli = Join-Path $env:TEMP "coop-selftest-kick-client.txt"
+Remove-Item $kickLog,$kickCli -Force -ErrorAction SilentlyContinue
+$h3 = Start-Process $bot -ArgumentList 'host',"127.0.0.1:$Port",'probe','kick' -WorkingDirectory $GameDir -PassThru -WindowStyle Hidden -RedirectStandardOutput $kickLog
+Start-Sleep -Seconds 2
+$kc = Start-Process $bot -ArgumentList "127.0.0.1:$Port",'probe','victim' -WorkingDirectory $GameDir -PassThru -WindowStyle Hidden -RedirectStandardOutput $kickCli
+Start-Sleep -Seconds 7
+Stop-Process -Id $kc.Id -Force -ErrorAction SilentlyContinue
+Stop-Process -Id $h3.Id -Force -ErrorAction SilentlyContinue
+
+$kickText = if (Test-Path $kickLog) { Get-Content $kickLog -Raw } else { "" }
+$kickCliText = if (Test-Path $kickCli) { Get-Content $kickCli -Raw } else { "" }
+$kickOk = ($kickText -match 'the peer was kicked') -and ($kickCliText -match 'kicked by the host')
+
 # --- session features: world keys and actor mirroring (separate runs, one action each) ---
 $hostLog = Join-Path $env:TEMP "coop-selftest-host.txt"
 Remove-Item $hostLog -Force -ErrorAction SilentlyContinue
@@ -98,9 +113,11 @@ Write-Host "--------  ----------------------  ------"
 "{0,-9} {1,-22} {2}" -f 'world', 'world keys from the peer', $(if ($worldOk) { 'PASS' } else { 'FAIL' })
 "{0,-9} {1,-22} {2}" -f 'actors', 'mirrored actor announced', $(if ($actorOk) { 'PASS' } else { 'FAIL' })
 "{0,-9} {1,-22} {2}" -f 'chat', 'message delivered', $(if ($chatOk) { 'PASS' } else { 'FAIL' })
+"{0,-9} {1,-22} {2}" -f 'kick', 'peer told to leave', $(if ($kickOk) { 'PASS' } else { 'FAIL' })
 if (-not $worldOk) { $fail++ }
 if (-not $actorOk) { $fail++ }
 if (-not $chatOk) { $fail++ }
+if (-not $kickOk) { $fail++ }
 
 Write-Host ""
 if ($fail -eq 0) { Write-Host "SELFTEST PASS - the plugin and CoopBody speak the same protocol" -ForegroundColor Green; exit 0 }
