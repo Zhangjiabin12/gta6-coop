@@ -366,6 +366,12 @@ void main() {
                 g_have = false;
                 g_havePose = false;
                 logf("body deleted (peer left)");
+                // the mirrored actors belong to that peer too
+                int dropped = 0;
+                for (auto& m : g_mirrors) {
+                    if (m.id != 0) { dropMirror(&m); ++dropped; }
+                }
+                if (dropped) logf("%d mirror(s) dropped with the peer", dropped);
             }
             continue;
         }

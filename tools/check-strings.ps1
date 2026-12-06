@@ -19,7 +19,9 @@ $need = if ($Kind -eq 'body') {
     'model loaded, is_ped',
     'visible + passive',
     'body deleted (peer left)',
-    'body is gone (the game removed it)'
+    'body is gone (the game removed it)',
+    'mirror 0x',
+    'mirror(s) dropped with the peer'
   )
 } else {
   @(

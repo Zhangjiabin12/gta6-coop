@@ -251,7 +251,12 @@ mirror 0x… created at x y z
 ```
 
 判定：主机世界里应该出现与客机附近**数量相当**的 ped（都用 `CoopBody.model` 指定的模型），
-客机走远后它们会被 `ADEL` 删掉。
+客机走远后它们会被 `ADEL` 删掉；**客机断开时全部镜像一起消失**：
+
+```
+CoopBody.log: body deleted (peer left)
+CoopBody.log: N mirror(s) dropped with the peer
+```
 
 限制：镜像模型统一用 `CoopBody.model`（没有类别→模型表），所以外观不对；数量上限 24。
 
