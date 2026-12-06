@@ -42,7 +42,7 @@ Start-Sleep -Seconds 2
 $client = Start-Process $bot -ArgumentList "127.0.0.1:$Port",'probe','tester','walk' -WorkingDirectory $GameDir -PassThru -WindowStyle Hidden
 Start-Sleep -Seconds 6
 Stop-Process -Id $client.Id -Force -ErrorAction SilentlyContinue
-Start-Sleep -Seconds 1
+Start-Sleep -Seconds 3
 Stop-Process -Id $hostProc.Id -Force -ErrorAction SilentlyContinue
 Wait-Job $listener -Timeout 16 | Out-Null
 Remove-Job $listener -Force -ErrorAction SilentlyContinue
