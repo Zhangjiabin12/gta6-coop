@@ -207,6 +207,67 @@ unsafe fn player_state(me: EntityRef) -> (u16, u64, u32, u16) {
 
 
 
+
+/// §8.1/§8.3: the peds around us become actors. Called from the script callback once a second.
+/// Only what is inside the 150 m interest radius enters the table, so the herd never carries the
+/// whole world.
+unsafe fn collect_nearby_actors(me: EntityRef) {
+    let api = api();
+    let Some(get_all) = api.world_get_all else { return };
+    let mut refs = [EntityRef { lo: 0, hi: 0 }; 48];
+    let n = get_all(0, refs.as_mut_ptr(), refs.len() as i32);   // 0 = peds
+    if n <= 0 {
+        return;
+    }
+    let mut mine = [0f32; 3];
+    if !entity_coords(me, &mut mine) {
+        return;
+    }
+    let mut found: Vec<Actor> = Vec::new();
+    for r in refs.iter().take((n as usize).min(refs.len())) {
+        if (r.lo == 0 && r.hi == 0) || (r.lo == me.lo && r.hi == me.hi) {
+            continue;
+        }
+        let mut c = [0f32; 3];
+        if !entity_coords(*r, &mut c) {
+            continue;
+        }
+        let dx = c[0] - mine[0];
+        let dy = c[1] - mine[1];
+        if (dx * dx + dy * dy).sqrt() > 150.0 {
+            continue;   // outside the interest radius
+        }
+        found.push(Actor {
+            id: ((((r.lo ^ r.hi) as u32) | 1) as u64).max(1),
+            class: 1,
+            name_hash: 0,
+            pos: c,
+            rot: 0.0,
+            owner: PEER_SLOT.load(Ordering::Relaxed),
+            epoch: 1,
+        });
+        if found.len() >= 32 {
+            break;   // 32 is plenty for one herd frame
+        }
+    }
+    static SAID: AtomicBool = AtomicBool::new(false);
+    let changed = {
+        let mut actors = ACTORS.lock().unwrap();
+        let same = actors.len() == found.len()
+            && actors.iter().zip(found.iter()).all(|(a, b)| a.id == b.id
+                && (a.pos[0] - b.pos[0]).abs() < 0.5
+                && (a.pos[1] - b.pos[1]).abs() < 0.5);
+        if !same {
+            *actors = found;
+        }
+        !same
+    };
+    if changed && !SAID.swap(true, Ordering::Relaxed) {
+        let count = ACTORS.lock().unwrap().len();
+        logf!("coop: {count} ped(s) within 150 m became actors (§8.1)");
+    }
+}
+
 unsafe fn entity_coords(e: EntityRef, out: &mut [f32; 3]) -> bool {
     let api = api();
     let (Some(init), Some(push), Some(call)) = (api.native_init, api.native_push64, api.native_call) else {
