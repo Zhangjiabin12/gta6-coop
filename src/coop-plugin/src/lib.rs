@@ -987,7 +987,7 @@ fn run_session(mut stream: TcpStream, cfg: &Config, client: bool) -> std::io::Re
                     pkt.extend_from_slice(&v.to_bits().to_le_bytes());
                 }
                 for _ in 0..3 {
-                    let _ = &pkt;
+                    let _ = sock.send_to(&pkt, "127.0.0.1:27122");
                     std::thread::sleep(Duration::from_millis(60));
                 }
                 logf!("coop: told body_spawn the join place {:.1} {:.1} {:.1}", spawn.0, spawn.1, spawn.2);
@@ -1010,7 +1010,7 @@ fn run_session(mut stream: TcpStream, cfg: &Config, client: bool) -> std::io::Re
         if let Ok(sock) = std::net::UdpSocket::bind("127.0.0.1:0") {
             let magic: u32 = 0x4145_5243; // "CREA"
             for _ in 0..3 {
-                let _ = magic;
+                let _ = sock.send_to(&magic.to_le_bytes(), "127.0.0.1:27122");
                 std::thread::sleep(Duration::from_millis(120));
             }
             logf!("coop: asked body_spawn for the peer's body (create packet sent)");
@@ -1164,11 +1164,12 @@ fn run_session(mut stream: TcpStream, cfg: &Config, client: bool) -> std::io::Re
                             *guard = std::net::UdpSocket::bind("127.0.0.1:0").ok();
                         }
                         if let Some(sock) = guard.as_ref() {
-                            let mut buf = [0u8; 16];
-                            for (i, v) in [peer.x, peer.y, peer.z, peer.heading].iter().enumerate() {
-                                buf[i * 4..i * 4 + 4].copy_from_slice(&v.to_bits().to_le_bytes());
+                            let mut buf: Vec<u8> = Vec::with_capacity(20);
+                            buf.extend_from_slice(&0x4553_4F50u32.to_le_bytes());   // "POSE"
+                            for v in [peer.x, peer.y, peer.z, peer.heading] {
+                                buf.extend_from_slice(&v.to_bits().to_le_bytes());
                             }
-                            let _ = &buf;
+                            let _ = sock.send_to(&buf, "127.0.0.1:27122");
                         }
                     }
                     if !FIRST_POSE.swap(true, Ordering::Relaxed) {

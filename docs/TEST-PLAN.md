@@ -21,6 +21,41 @@ Get-ChildItem D:\AAA\GTA6\_dl\larp\bin\shvi\plugins -Filter 'coop.asi' | Select 
 
 ---
 
+## 0.5 协议自测（不需要游戏，30 秒）
+
+先确认"session 层 + 给 CoopBody 的指令"是通的，再进游戏，能省很多来回。
+
+```powershell
+# 终端 A：抓 27122（CoopBody 的输入口）
+$cap="$env:TEMP\coop-udp.txt"; Remove-Item $cap -EA 0
+$u=New-Object System.Net.Sockets.UdpClient 27122
+$end=(Get-Date).AddSeconds(12)
+while((Get-Date) -lt $end){ try{ $ep=New-Object System.Net.IPEndPoint([System.Net.IPAddress]::Any,0)
+  $d=$u.Receive([ref]$ep); $t=[Text.Encoding]::ASCII.GetString($d,0,4)
+  Add-Content $cap ("{0} len={1} tag={2}" -f (Get-Date -f HH:mm:ss.fff),$d.Length,$t) } catch { Start-Sleep -Milliseconds 50 } }
+$u.Close(); Get-Content $cap | group {$_.Split('tag=')[1]} | % { $_.Name + ' x' + $_.Count }
+```
+
+```powershell
+# 终端 B：假主机 + 假客机
+$bot="D:\AAA\GTA6\_dl\larp\bin\shvi\plugins\coopbot.exe"
+Start-Process $bot -ArgumentList 'host','127.0.0.1:27193','probe'
+Start-Sleep 2
+Start-Process $bot -ArgumentList '127.0.0.1:27193','probe','tester','walk','-2033','-5677','3'
+```
+
+通过标准（终端 A 输出）：
+
+```
+CREA len=4  x6       两个角色各发 3 次：造身体
+POSE len=20 x80+     位姿持续转发（20 字节，带 "POSE" 标签）
+KILL len=4  x3       客机关掉后：删身体
+```
+
+说明：`SPWN`（集合点）只有在**真实主机**里才会发（需要主机自己的坐标），假主机在世界原点且没有位姿，所以自测时看不到它。
+
+---
+
 ## 1. 插件是否加载
 
 **看**：`mods\CoopBody.log` 与 `bin\shvi\shvi.log` 的开头几行。
