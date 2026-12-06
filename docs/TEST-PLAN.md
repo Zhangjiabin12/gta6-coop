@@ -110,12 +110,17 @@ shvi.log: coop: name label at 0.5xx 0.5yy over the body at -2033.8 -5679.1 4.0
 
 ---
 
-## 6. 身体跟随（需要真实客机或改 bot 坐标）
+## 6. 身体跟随
 
-假客机默认在世界原点，位姿会被 `>100 m` 规则忽略（这是有意的）。两种测法：
+假客机现在**默认围绕集合点走动**（半径 4 m 的圆），所以不需要第二台电脑：
 
-1. 真实客机：第二台客户端进游戏连进来，走动 → 身体应跟过来；
-2. 改假客机：把 `coopbot` 的默认中心改成你的位置，或让它在你附近绕圈。
+```powershell
+& "D:\AAA\GTA6\_dl\larp\bin\shvi\plugins\coopbot.exe" 127.0.0.1:27120 changeme player1
+```
+
+启动时会打印 `walking around the session spawn in …coop-spawn.txt: x y z`，说明它读到了你设的集合点。
+
+也可以手动指定中心（第 5–7 个参数）：`coopbot.exe 127.0.0.1:27120 changeme player1 walk X Y Z`。
 
 通过标准：身体在 **400 m 内** 会走过去，**400 m 外**会瞬移（`TASK_GO_TO_COORD_ANY_MEANS` / `SET_ENTITY_COORDS`）。
 

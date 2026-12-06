@@ -1947,7 +1947,28 @@ pub fn client_probe(addr: &str, passphrase: &str, name: &str, action: Option<&st
         Ok(s) => s,
         Err(e) => { println!("cannot reach {addr}: {e}"); return; }
     };
-    let (cx, cy, cz) = centre.unwrap_or((0.0, 0.0, 3.0));
+    // Without an explicit centre the test client walks around the session spawn, so the host can see
+    // the body follow without a second PC.
+    let (cx, cy, cz) = centre.unwrap_or_else(|| {
+        let exe_dir = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+            .unwrap_or_default();
+        for path in [
+            std::path::PathBuf::from("coop-spawn.txt"),
+            exe_dir.join("coop-spawn.txt"),
+            exe_dir.join("shvi").join("plugins").join("coop-spawn.txt"),
+        ] {
+            if let Ok(text) = std::fs::read_to_string(&path) {
+                let n: Vec<f32> = text.split_whitespace().filter_map(|v| v.parse().ok()).collect();
+                if n.len() >= 3 {
+                    println!("walking around the session spawn in {}: {:.1} {:.1} {:.1}", path.display(), n[0], n[1], n[2]);
+                    return (n[0], n[1], n[2]);
+                }
+            }
+        }
+        (0.0, 0.0, 3.0)
+    });
     std::thread::spawn(move || {
         let mut t = 0f32;
         loop {
