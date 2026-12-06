@@ -22,7 +22,7 @@
 | §8.2 id 与归属 | id 稳定、归属明确 | `ACTOR_OFFER / ACTOR_TAKEN / ACTOR_RELEASE` + `owner`；主机按 `mirror_sync()` 维护镜像（`ACRE` / `AMOV` / `ADEL` → CoopBody） | ✅ 镜像已实现（需实机验收） |
 | §8.3 兴趣与批量 | 150 m 内才同步、按批发送 | `ACTOR_HERD`（4 Hz，每帧最多 200 条） | ⚠️ 部分：批发送已做；**距离过滤明确推迟**——当前单对端、镜像数量小，全量更简单可靠。多人化前必须补，实现点：`ACTORS` 克隆后按与 `SMOOTH_POSE` 的距离过滤 |
 | §9 UI 与操作 | F5 面板、键位接管 | `ui.rs` + `iat.rs` | ✅（10 行、中英切换、游戏外不可见）|
-| §10 失败处理 | 断线、重连、踢人 | `reconnecting peer: slot … reused`、`KICK` | ✅ 部分：网络抖动靠 TCP + 重连；没有主动心跳超时踢人 |
+| §10 失败处理 | 断线、重连、踢人、卡死 | `reconnecting peer: slot … reused`、`KICK`、`no traffic for 10 s; closing the link (§2.1)`、`read_exact_retry`（半个帧不会撕裂会话） | ✅ 断线/重连/踢人/静默超时都有；实机只验证过前两项 |
 | §11 里程碑 | 见设计 | — | 代码侧完成，实机验收见 `STATUS.md` |
 | §12 测试计划 | 见设计 | `docs/TEST-PLAN.md`（§0–§8） | ✅ 文档 + 三个自动脚本 |
 | §13 风险 | 见设计 | `STATUS.md` 风险项 | ✅ 记录在案 |

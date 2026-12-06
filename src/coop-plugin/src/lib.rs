@@ -517,16 +517,43 @@ fn transcript_of(a: &[u8], b: &[u8]) -> [u8; 32] {
     t
 }
 
+/// Reads exactly `buf.len()` bytes, tolerating the short read timeouts the loop relies on.
+/// A frame must never be torn apart by a 500 ms timeout: that used to end the session with
+/// "failed to fill whole buffer" whenever a real client's frame arrived in two pieces.
+fn read_exact_retry(s: &mut TcpStream, buf: &mut [u8]) -> std::io::Result<()> {
+    let mut got = 0usize;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while got < buf.len() {
+        match s.read(&mut buf[got..]) {
+            Ok(0) => return Err(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "peer closed")),
+            Ok(n) => got += n,
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock
+                || e.kind() == std::io::ErrorKind::TimedOut =>
+            {
+                // nothing of this frame has arrived yet: let the caller's loop continue
+                if got == 0 {
+                    return Err(e);
+                }
+                if Instant::now() > deadline {
+                    return Err(e);
+                }
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
+}
+
 fn read_frame(s: &mut TcpStream, seal: Option<&mut Seal>) -> std::io::Result<(u16, Vec<u8>)> {
     let mut head = [0u8; 6];
-    s.read_exact(&mut head)?;
+    read_exact_retry(s, &mut head)?;
     let len = u32::from_le_bytes([head[0], head[1], head[2], head[3]]) as usize;
     let kind = u16::from_le_bytes([head[4], head[5]]);
     if len > MAX_PAYLOAD {
         return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "frame too large"));
     }
     let mut payload = vec![0u8; len];
-    s.read_exact(&mut payload)?;
+    read_exact_retry(s, &mut payload)?;
     match seal {
         None => Ok((kind, payload)),
         Some(seal) => {
