@@ -1,0 +1,165 @@
+# 测试清单（明天照着做）
+
+每一节都有：怎么操作 → 看哪里 → 通过标准。所有日志都是纯文本，`Get-Content <文件> -Tail 30` 即可。
+
+## 0. 前置检查（30 秒）
+
+```powershell
+# 文件是否就位
+Get-ChildItem D:\AAA\GTA6\_dl\larp\mods -Filter '*.asi' | Select Name,Length,LastWriteTime
+Get-ChildItem D:\AAA\GTA6\_dl\larp\bin\shvi\plugins -Filter 'coop.asi' | Select Length,LastWriteTime
+```
+
+| 应存在 | 说明 |
+|---|---|
+| `mods\ViceHook.dll` | ViceHook 宿主（必需，没有它 CoopBody 不加载） |
+| `mods\CoopBody.asi` | 造身体 |
+| `mods\CoopBody.model` | 一行十六进制模型键，例如 `0x32EDCFD0174003E8` |
+| `bin\shvi\plugins\coop.asi` | 联机插件 |
+
+启动用 `Play-Larp-2x.cmd`。
+
+---
+
+## 1. 插件是否加载
+
+**看**：`mods\CoopBody.log` 与 `bin\shvi\shvi.log` 的开头几行。
+
+通过标准：
+
+```
+CoopBody.log:  CoopBody up (ViceHook host), model 0x…
+CoopBody.log:  listening on UDP 27122 (CREA / SPWN)
+shvi.log:      coop: listening for the body position on 127.0.0.1:27123
+shvi.log:      coop: listening on 127.0.0.1:27120 (session 'GTA6')
+```
+
+失败时：
+- `CoopBody.log` 不存在 → `mods\ViceHook.dll` 缺失或 larp 没加载它。
+- `shvi.log` 无 coop 行 → `plugins\coop.asi` 没加载（检查文件名/是否被 `.off`）。
+
+---
+
+## 2. F5 面板
+
+**操作**：进世界后按 F5。
+
+通过标准：
+- 右上角出现面板，10 行：联机模式 / 界面语言 / 传送到队友 / 把队友拉过来 / 角色 / 踢出队友 / 重建对方身体 / 设置集合点 / 队友 / 关闭；
+- ↑↓ 选择、Enter 确认、L 切语言、M 开关联机、F5/Esc 关闭；
+- 面板打开时游戏收不到这些按键（`shvi.log` 有 `GetAsyncKeyState import rewrite`），关闭后按键正常。
+
+---
+
+## 3. 设置集合点
+
+**操作**：站到想让队友出现的位置 → F5 → 选中「设置集合点」→ Enter。
+
+通过标准：
+- 面板该行显示你的坐标（例如 `-2033 -5677 3`）；
+- `shvi.log` 出现 `coop: session spawn set to …`；
+- 目录下生成/更新 `coop-spawn.txt`（内容 `x y z heading`）。
+
+---
+
+## 4. 客机加入 → 身体出现（核心）
+
+**操作**：
+
+```powershell
+& "D:\AAA\GTA6\_dl\larp\bin\shvi\plugins\coopbot.exe" 127.0.0.1:27120 changeme player1
+```
+
+通过标准（`mods\CoopBody.log`）：
+
+```
+join place -2033.8 -5679.1 3.1
+create requested
+model loaded, is_ped 1
+program 0x… token 43802 (tls slot N)
+created 0x…:0x…
+after create: at -2033.8 -5679.1 4.0 visible 1
+visible + passive
+```
+
+并且画面里**集合点站着一个人**（不攻击你）。
+
+失败对照：
+
+| 日志 | 含义 | 处理 |
+|---|---|---|
+| `model did not load` | 模型键不被这个 build 接受 | 换 `CoopBody.model`（用 Kerosene 的 `peds.txt` 里 Ambient 类名字算键） |
+| `no script program on any TLS slot` | 不在脚本纤程里 | 确认 `ViceHook.dll` 在位、CoopBody 由它加载 |
+| `this program has no ped task type` | 扫到的 program 不对 | 需要继续对齐 Kerosene 的 slot 选择 |
+| `game refused the create (err N)` | 引擎拒绝 | 记录 N，对照 Kerosene `finish()` 的错误分支 |
+
+---
+
+## 5. 头顶名字
+
+**看**：画面（`player1` 是否贴在身体头顶）+ `shvi.log`。
+
+通过标准：
+
+```
+shvi.log: coop: the peer body reports its place: -2033.8 -5679.1 4.0 (the name label uses it)
+shvi.log: coop: name label at 0.5xx 0.5yy over the body at -2033.8 -5679.1 4.0
+```
+
+判定：名字应随身体位置变化而移动，不飘在原点。
+
+---
+
+## 6. 身体跟随（需要真实客机或改 bot 坐标）
+
+假客机默认在世界原点，位姿会被 `>100 m` 规则忽略（这是有意的）。两种测法：
+
+1. 真实客机：第二台客户端进游戏连进来，走动 → 身体应跟过来；
+2. 改假客机：把 `coopbot` 的默认中心改成你的位置，或让它在你附近绕圈。
+
+通过标准：身体在 **400 m 内** 会走过去，**400 m 外**会瞬移（`TASK_GO_TO_COORD_ANY_MEANS` / `SET_ENTITY_COORDS`）。
+
+---
+
+## 7. 客机离开 → 身体消失
+
+**操作**：关掉 `coopbot`。
+
+通过标准：
+
+```
+shvi.log:      coop: asked CoopBody to delete the peer's body
+CoopBody.log:  body deleted (peer left)
+```
+
+画面里人消失。
+
+---
+
+## 8. 回归检查（别把已通过的弄坏）
+
+| 项 | 判定 |
+|---|---|
+| 没有客机时世界里**没有**多余的人 | 进游戏站 10 秒，`CoopBody.log` 无 `create requested` |
+| F5 秒开 | 按键到面板出现 ≤ 1 帧（日志 `panel painted N ms after F5`） |
+| 面板在游戏外不可见 | Alt+Tab 到桌面，面板不应停留在桌面 |
+| 关闭联机（M）后不刷人 | `CoopBody.log` 不再出现 `create requested` |
+
+---
+
+## 附：常用命令
+
+```powershell
+# 实时看身体插件日志
+Get-Content D:\AAA\GTA6\_dl\larp\mods\CoopBody.log -Tail 30 -Wait
+
+# 实时看联机插件日志
+Get-Content D:\AAA\GTA6\_dl\larp\bin\shvi\shvi.log -Tail 40 -Wait
+
+# 热重载 ViceHook 插件（游戏内按 Insert 等效）
+# 注意：重载后 UDP 端口可能需要重启游戏才干净
+
+# 编译 + 部署
+D:\AAA\GTA6\_src\gta6-coop\tools\build-all.cmd
+D:\AAA\GTA6\_src\gta6-coop\tools\deploy.cmd
+```

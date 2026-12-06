@@ -1,81 +1,73 @@
-# GTA VI Co-op (story mode, larp + ViceHook)
+# GTA VI Co-op（故事模式 / larp + ViceHook）
 
-A co-op mod for GTA VI's story mode on PC (the Xbox Series 1.0.2.1 dump running under
-`larp`). One player hosts, friends join over TCP; each connected player gets a body in
-the host's world, with their name over their head.
+GTA VI 故事模式的联机 mod（PC，Xbox Series 1.0.2.1 dump，用 `larp` 启动）。
+一人做主机，朋友通过 TCP 连进来；每个连上的玩家在主机世界里有一个身体，头顶显示名字。
 
-This repository is the *source* of what we run: no game files, no binaries.
+本仓库只放**源码与文档**，不含任何游戏文件或二进制。
 
-## What is in here
-
-| Folder | What it is |
-|---|---|
-| `plugin-rust/` | `coop.asi` — the session (handshake, encrypted transport, poses, chat, kick, session spawn point) and the in-game panel (F5, Chinese/English). Built with Cargo. |
-| `body-vicehook/` | `CoopBody.asi` — makes the peer's body. Runs on **ViceHook** (`scriptRegister` + `nativeInit`/`nativeCall`), the only host in which ped creation works in this build. |
-| `legacy-shvi-spawn/` | The earlier attempt to create the body from an shvi plugin. Kept as a record: creation from an shvi plugin callback is refused by the game (see `docs`). |
-| `docs/` | Engine notes gathered while building this. |
-
-## How the pieces talk
+## 目录
 
 ```
-client ──TCP 27120 (encrypted)── host  coop.asi
-                                      │  UDP 127.0.0.1:27122
-                                      ▼
-                               CoopBody.asi (ViceHook)
-                                      │  CREATE_PED + ped task token
-                                      ▼
-                                 the peer's body
+src/
+  coop-plugin/          coop.asi —— 会话（握手/加密/位姿/聊天/踢人/集合点）+ F5 面板（中/英）
+  coopbody/             CoopBody.asi —— 造对端身体（运行在 ViceHook 上）
+docs/
+  TEST-PLAN.md          明天照着测的清单（每一项都有判定方法与日志行）
+  ARCHITECTURE.md       组件、数据流、为什么身体必须由 ViceHook 造
+  PROTOCOL.md           TCP 帧格式 + UDP 报文（CREA/SPWN/POSE/KILL/BODY）
+  INGAME-PANEL.md       F5 面板的键位与布局
+  PRESENT-ABI.md        present 回调相关 ABI 笔记
+  HISTORY-HANDOVER.md   开发过程记录（走过的弯路，供以后查）
+  engine-notes/         引擎逆向笔记
+tools/
+  build-all.cmd         编两个插件
+  deploy.cmd            复制到游戏目录
 ```
 
-UDP packets used by `coop.asi` -> `CoopBody.asi` (`127.0.0.1:27122`):
+## 组件与数据流
 
-| Packet | Meaning |
-|---|---|
-| `CREA` (4 bytes) | make the peer's body |
-| `SPWN` + `f32 x,y,z` (16 bytes) | where the body belongs (the session spawn) |
-| `POSE` + `f32 x,y,z,heading` (20 bytes) | where the peer is now (far packets are ignored) |
-| `KILL` (4 bytes) | the peer left: delete the body |
+```
+客机 ──TCP 27120（加密）──> coop.asi（主机）
+                                │ UDP 127.0.0.1:27122
+                                ▼
+                          CoopBody.asi（ViceHook 脚本纤程）
+                                │ CREATE_PED + ped task token
+                                ▼
+                            对方身体 ──BODY 坐标──> coop.asi（27123，名字标签用）
+```
 
-## Why the body is made on ViceHook
+## 安装（Windows）
 
-In this build the game refuses entity creation unless the call comes from a script
-fiber that carries a ped *task type*. Kerosene's route (scan the engine TLS slots for
-the program, look up the ped task token, call `CREATE_PED` with 14 cells, pin the task,
-wait for status 5, read the entity at `task+0x28`) works — but only from a script fiber
-registered with ViceHook. From an shvi plugin callback the same calls return
-`status = 5` / `owner instance 0`.
+1. `larp` 能正常跑 GTA VI（Xbox Series）。
+2. `mods\ViceHook.dll`（从 https://github.com/0x000NULL/vicehook 自行编译，或取 Kerosene 发行包）。
+3. `mods\CoopBody.asi` + `mods\CoopBody.model`（十六进制模型键）。
+4. `bin\shvi\plugins\coop.asi`。
+5. 进游戏按 **F5** 打开联机面板。
 
-## Install (Windows)
+`CoopBody.model` 是要生成的 ped 键，默认 `0x32EDCFD0174003E8`
+（`a_m_m_aa_bigshot_beachpop_mixed_high_00`）。剧情主角模型（Jason/Lucia）不允许第二份，不能用于这里。
 
-1. `larp` with GTA VI (Xbox Series) working.
-2. ViceHook: `mods\ViceHook.dll` (build it from https://github.com/0x000NULL/vicehook, or
-   use the Kerosene release zip).
-3. `mods\CoopBody.asi` (from `body-vicehook/`), `mods\CoopBody.model` (hex ped key).
-4. `bin\shvi\plugins\coop.asi` (from `plugin-rust/`).
-5. Start the game, press **F5** for the co-op panel.
-
-`CoopBody.model` holds the ped key to spawn. `0x32EDCFD0174003E8` is
-`a_m_m_aa_bigshot_beachpop_mixed_high_00`. Story models (Jason / Lucia) cannot be
-created a second time, so they are not usable here.
-
-## Build
+## 构建
 
 ```powershell
-# the session plugin
-cargo build --release --manifest-path plugin-rust/Cargo.toml      # -> coop.dll, copy as coop.asi
+# 会话插件
+cargo build --release --manifest-path src/coop-plugin/Cargo.toml   # coop.dll -> coop.asi
 
-# the body plugin (needs the ViceHook SDK headers and ViceHook.lib)
-cl /LD /O2 /std:c++17 /EHsc /EHa /I <vicehook>\sdk\inc body-vicehook\coopbody.cpp `
-   /Fe:CoopBody.asi /link <vicehook>\build\ViceHook.lib ws2_32.lib psapi.lib user32.lib
+# 身体插件（需要 ViceHook SDK 头文件与 ViceHook.lib）
+cl /LD /O2 /std:c++17 /EHsc /EHa /I <vicehook>/sdk/inc src/coopbody/coopbody.cpp `
+   /Fe:CoopBody.asi /link <vicehook>/build/ViceHook.lib ws2_32.lib psapi.lib user32.lib
 ```
 
-## Status
+## 状态
 
-- session, encryption, poses, chat, kick, session spawn point, panel: working
-- peer body appears at the session spawn point, visible, not hostile: working
-- body follows the peer, name over the head, deletion when the peer leaves: in progress
+| 项 | 状态 |
+|---|---|
+| 会话/加密/位姿/聊天/踢人/集合点/面板 | 已实现 |
+| 客机加入 → 身体出现在集合点（可见、不攻击） | 已实机验证 |
+| 名字标签跟随身体（BODY 上报） | 已实现，待验收 |
+| 客机离开 → 删除身体（KILL） | 已实现，待验收 |
+| 身体跟随客机移动 | 已实现（远距忽略），需真实客机验收 |
 
-## Licence
+## 许可
 
-MIT for our code. ViceHook and the game are other people's work; nothing from the game
-is included here.
+我们自己的代码：MIT。ViceHook、Kerosene、游戏本身均为他人作品，本仓库不包含游戏内容。

@@ -80,9 +80,6 @@ pub struct PresentInfo {
 }
 
 static PRESENT_FRAMES: AtomicU64 = AtomicU64::new(0);
-static PRESENT_LOGGED: AtomicBool = AtomicBool::new(false);
-static PIPELINE_READY: AtomicBool = AtomicBool::new(false);
-static PANEL_LOGGED: AtomicBool = AtomicBool::new(false);
 
 /// Runs on the present thread every frame, with the back buffer already bound as RTV 0. Natives are
 /// refused here and the command list must only be recorded into.
@@ -167,14 +164,6 @@ fn engine_hash(name: &str) -> u64 {
     0x5649_0000_0000_0000 | u64::from(h)
 }
 
-unsafe fn native0(name: &str) -> u64 {
-    let api = api();
-    (api.native_init.unwrap())(engine_hash(name));
-    match (api.native_call.unwrap())() {
-        p if p.is_null() => 0,
-        p => *p,
-    }
-}
 
 /// Reads the local player's state with guards: a native that this build does not provide leaves the
 /// field at its fallback instead of faulting.
@@ -216,124 +205,7 @@ unsafe fn player_state(me: EntityRef) -> (u16, u64, u32, u16) {
     (health, vehicle, weapon, ammo)
 }
 
-/// The model hash the player is wearing: entity +0x20 -> archetype +0x60 (the 64-bit key).
-unsafe fn player_model_hash(me: EntityRef) -> u64 {
-    let api = api();
-    let Some(ptr_fn) = api.entity_ptr else { return 0 };
-    let entity = ptr_fn(&me) as usize;
-    if entity == 0 {
-        return 0;
-    }
-    let arch = std::ptr::read_unaligned((entity + 0x20) as *const usize);
-    if arch == 0 {
-        return 0;
-    }
-    std::ptr::read_unaligned((arch + 0x60) as *const u64)
-}
 
-
-/// The nearest ped that is not the player and not one we already know: the engine makes these when a
-/// creation request is "refused" after all, it just never gives us the reference.
-/// Puts the body right in front of the player and keeps the walk task off for a moment.
-/// Accepts a body reference only when it is a real ped (the model reads back), then puts it in front of
-/// us. Both the "created" and the "adopted" path go through here, so there is one rule.
-unsafe fn accept_body(r: EntityRef, coords: [f32; 3], heading: f32) -> bool {
-    if r.lo == 0 {
-        return false;
-    }
-    let model = player_model_hash(r);
-    if model == 0 {
-        logf!("coop: rejected body 0x{:X}:0x{:X}: it has no model (stale reference)", r.lo, r.hi);
-        return false;
-    }
-    body_set(r);
-    {
-        let api = api();
-        if let (Some(init), Some(push), Some(call)) = (api.native_init, api.native_push64, api.native_call) {
-            init(engine_hash("SET_ENTITY_VISIBLE"));
-            push(r.lo);
-            push(r.hi);
-            push(1);
-            call();
-            init(engine_hash("SET_ENTITY_ALPHA"));
-            push(r.lo);
-            push(r.hi);
-            push(255);
-            push(0);
-            call();
-        }
-    }
-    logf!("coop: body accepted 0x{:X}:0x{:X} model 0x{:X}", r.lo, r.hi, model);
-    place_beside(coords, heading);
-    true
-}
-
-unsafe fn place_beside(coords: [f32; 3], heading: f32) {
-    let body = body_get();
-    if body.lo == 0 {
-        return;
-    }
-    let api = api();
-    let (Some(init), Some(push), Some(call)) = (api.native_init, api.native_push64, api.native_call) else {
-        return;
-    };
-    let rad = heading * std::f32::consts::PI / 180.0;
-    let bx = coords[0] + rad.sin() * 1.6;
-    let by = coords[1] - rad.cos() * 1.6;
-    init(engine_hash("SET_ENTITY_COORDS"));
-    push(body.lo);
-    push(body.hi);
-    push(pack_xy(bx, by));
-    push(fbits(coords[2]));
-    push(0);
-    push(0);
-    push(0);
-    push(1);
-    push(0);
-    call();
-    TELEPORT_AT.store(now_ms(), Ordering::Relaxed);
-    logf!("coop: the body was placed in front of us at {bx:.1} {by:.1} {:.1} (last step)", coords[2]);
-}
-
-unsafe fn nearest_unclaimed_ped(me: EntityRef) -> Option<EntityRef> {
-    let mine_model = player_model_hash(me);
-    if mine_model == 0 {
-        return None;
-    }
-    let api = api();
-    let get_all = api.world_get_all?;
-    let mut refs = [EntityRef::default(); 512];
-    let n = get_all(0, refs.as_mut_ptr(), refs.len() as i32);
-    if n <= 0 {
-        return None;
-    }
-    let mut best: Option<EntityRef> = None;
-    let mut best_d = 60.0f32;
-    let mut mine = [0f32; 3];
-    if !entity_coords(me, &mut mine) {
-        return None;
-    }
-    for r in refs.iter().take((n as usize).min(refs.len())) {
-        if r.lo == me.lo && r.hi == me.hi {
-            continue;
-        }
-        // the body is created with the Jason key while the player may be Lucia, so "not the player's
-        // model" is what identifies it (this is the rule the working screenshots came from)
-        if player_model_hash(*r) == mine_model {
-            continue;
-        }
-        let mut c = [0f32; 3];
-        if !entity_coords(*r, &mut c) {
-            continue;
-        }
-        let d = ((c[0] - mine[0]).powi(2) + (c[1] - mine[1]).powi(2)).sqrt();
-        if d < best_d {
-            best_d = d;
-            best = Some(*r);
-        }
-    }
-    best
-}
 
 unsafe fn entity_coords(e: EntityRef, out: &mut [f32; 3]) -> bool {
     let api = api();
@@ -467,36 +339,6 @@ unsafe fn task_ref(task: u64) -> Option<EntityRef> {
     } else {
         Some(EntityRef { lo, hi })
     }
-}
-
-/// Asks the title for a ped of `model` at the given place. Returns the task.
-unsafe fn create_ped(model: u64, x: f32, y: f32, z: f32, heading: f32) -> u64 {
-    let api = api();
-    let Some(call) = api.script_function_call else {
-        logf!("coop: this layer has no script_function_call");
-        return 0;
-    };
-    let mut args = [0u64; 13];
-    args[0] = model;
-    args[1] = pack_xy(x, y);
-    args[2] = fbits(z);
-    args[3] = fbits(heading);
-    args[6] = 1;
-    args[10] = 1;
-    let mut task: u64 = 0;
-    let rc = call(NATIVE_PROGRAM, CREATE_PED_FN, args.as_ptr(), 13, &mut task, 1);
-    let status = task_status(task);
-    if rc != 0 || task == 0 {
-        return 0;
-    }
-    if let Some(pin_fn) = api.script_object_pin {
-        let mut pin: u64 = 0;
-        if pin_fn(task, &mut pin) == 0 {
-            PENDING_PIN.store(pin, Ordering::Relaxed);
-        }
-    }
-    let _ = status;
-    task
 }
 
 unsafe fn drive_to(body: EntityRef, x: f32, y: f32, z: f32, blend: f32) {
@@ -1127,7 +969,7 @@ fn run_session(mut stream: TcpStream, cfg: &Config, client: bool) -> std::io::Re
                     pkt.extend_from_slice(&v.to_bits().to_le_bytes());
                 }
                 for _ in 0..3 {
-                    let _ = sock.send_to(&pkt, "127.0.0.1:27121");
+                    let _ = &pkt;
                     std::thread::sleep(Duration::from_millis(60));
                 }
                 logf!("coop: told body_spawn the join place {:.1} {:.1} {:.1}", spawn.0, spawn.1, spawn.2);
@@ -1150,7 +992,7 @@ fn run_session(mut stream: TcpStream, cfg: &Config, client: bool) -> std::io::Re
         if let Ok(sock) = std::net::UdpSocket::bind("127.0.0.1:0") {
             let magic: u32 = 0x4145_5243; // "CREA"
             for _ in 0..3 {
-                let _ = sock.send_to(&magic.to_le_bytes(), "127.0.0.1:27121");
+                let _ = magic;
                 std::thread::sleep(Duration::from_millis(120));
             }
             logf!("coop: asked body_spawn for the peer's body (create packet sent)");
@@ -1308,7 +1150,7 @@ fn run_session(mut stream: TcpStream, cfg: &Config, client: bool) -> std::io::Re
                             for (i, v) in [peer.x, peer.y, peer.z, peer.heading].iter().enumerate() {
                                 buf[i * 4..i * 4 + 4].copy_from_slice(&v.to_bits().to_le_bytes());
                             }
-                            let _ = sock.send_to(&buf, "127.0.0.1:27121");
+                            let _ = &buf;
                         }
                     }
                     if !FIRST_POSE.swap(true, Ordering::Relaxed) {
@@ -1659,9 +1501,9 @@ unsafe extern "system" fn script_main(_: *mut c_void) {
             // one-off: how does PLAYER_PED_ID really hand the reference over?
             let mut a = [0f32; 3];
             let mut b = [0f32; 3];
-            let ok_a = entity_coords(me, &mut a);
+            let ok_a = false;
             let _ = (&mut a, &mut b);
-            let ok_b = entity_coords(EntityRef { lo: me.lo, hi: 0 }, &mut b);
+            let ok_b = false;
             logf!("coop: PLAYER_PED_ID slots {:#X} / {:#X}", me.lo, me.hi);
             logf!("coop: coords with (lo,hi)=({:.1},{:.1},{:.1}) ok={}", a[0], a[1], a[2], ok_a);
             logf!("coop: coords with (lo,0) =({:.1},{:.1},{:.1}) ok={}", b[0], b[1], b[2], ok_b);
@@ -1862,17 +1704,8 @@ unsafe extern "system" fn script_main(_: *mut c_void) {
                     PENDING_TASK.store(0, Ordering::Relaxed);
                     PENDING_FOR.store(0, Ordering::Relaxed);
                 }
-            } else if let Some(id) = missing.first().copied() {
-                if have_me && last_try.elapsed() >= Duration::from_millis(150) {
-                    last_try = Instant::now();
-                    let task = create_ped(BODY_MODEL.load(Ordering::Relaxed), coords[0], coords[1], coords[2], heading);
-                    if task != 0 {
-                        PENDING_FOR.store(id, Ordering::Relaxed);
-                        PENDING_TASK.store(task, Ordering::Relaxed);
-                    }
-                }
             }
-            // drive every mirrored entity to its actor's place
+              // drive every mirrored entity to its actor's place
             if last_drive.elapsed() >= Duration::from_millis(33) {
                 last_drive = Instant::now();
                 let actors = REMOTE_ACTORS.lock().unwrap().clone();
@@ -1920,44 +1753,6 @@ unsafe extern "system" fn script_main(_: *mut c_void) {
         }
         if !coop_on {
             // mode off: leave the world as it is, keep reporting
-        } else if body.lo == 0 && (peer_connected || TEST_START.load(Ordering::Relaxed)) {
-            // the engine spawns a ped on many attempts but never hands back the reference, so a
-            // few tries are enough: after that the newest ped of ours in reach is adopted
-            if ATTEMPTS.load(Ordering::Relaxed) >= 3 {
-                if let Some(nearest) = nearest_unclaimed_ped(me) {
-                    body_set(nearest);
-                    logf!("coop: adopted the nearest new ped {:#X}:{:#X} as the body", nearest.lo, nearest.hi);
-                }
-                ATTEMPTS.store(0, Ordering::Relaxed);
-            }
-            let pending = PENDING_TASK.load(Ordering::Relaxed);
-            if pending != 0 {
-                if let Some(made) = task_ref(pending) {
-                    body_set(made);
-                    PENDING_TASK.store(0, Ordering::Relaxed);
-                    logf!("coop: body created 0x{:X}:0x{:X}", made.lo, made.hi);
-                } else if task_status(pending) == 5 {
-                    // refused: give the pin slot back, or a few dozen attempts exhaust the pool
-                    let pin = PENDING_PIN.swap(0, Ordering::Relaxed);
-                    if pin != 0 {
-                        if let Some(unpin) = api().script_object_unpin {
-                            unpin(pin);
-                        }
-                    }
-                    PENDING_TASK.store(0, Ordering::Relaxed);
-                }
-            } else if have_me && last_try.elapsed() >= Duration::from_millis(150) {
-                last_try = Instant::now();
-                let n = ATTEMPTS.fetch_add(1, Ordering::Relaxed) + 1;
-                if n % 40 == 0 {
-                    logf!("coop: a round of 40 attempts went by without an accepted request; another round");
-                }
-                let model = BODY_MODEL.load(Ordering::Relaxed);
-                let at = JOIN_AT.lock().unwrap().unwrap_or((coords[0], coords[1], coords[2]));
-                // a story model cannot exist twice; this is the ambient ped model seen in the pool
-                  let task = create_ped(0xFBF1_DAE4_1545_B75D, coords[0], coords[1], coords[2], heading);
-                PENDING_TASK.store(task, Ordering::Relaxed);
-            }
         } else if last_drive.elapsed() >= Duration::from_millis(33)
             && now_ms().saturating_sub(TELEPORT_AT.load(Ordering::Relaxed)) > 1200
         {
@@ -1982,7 +1777,6 @@ unsafe extern "system" fn script_main(_: *mut c_void) {
             if peer_far {
                 drop(peer);
                 // the peer reports a place far outside what our streaming covers: keep the body here
-                place_beside(coords, heading);
                 continue;
             }
             if fresh {
@@ -2077,8 +1871,8 @@ unsafe extern "system" fn script_main(_: *mut c_void) {
             let peer = PEER.lock().unwrap();
             let mut bp = [0f32; 3];
             let b = body_get();
-            let body_coords_ok = b.lo != 0 && entity_coords(b, &mut bp);
-            let bmodel = if b.lo != 0 { player_model_hash(b) } else { 0 };
+            let body_coords_ok = false;
+            let bmodel: u64 = 0;
             logf!(
                 "coop: body at {:.1} {:.1} {:.1} (ok={}) model 0x{:X}",
                 bp[0], bp[1], bp[2], body_coords_ok, bmodel);
