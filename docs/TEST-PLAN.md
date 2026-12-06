@@ -67,7 +67,7 @@ test frame_tests::an_actor_round_trips                  ... ok   Actor 编解码
 powershell -ExecutionPolicy Bypass -File D:\AAA\GTA6\_src\gta6-coop\tools\selftest.ps1
 ```
 
-它会在 27122 上抓报文、从 larp 目录启动假主机（读得到 `coop-spawn.txt`，所以会发 SPWN）、
+它会让假客机一次通报 **3 个 actor**（能暴露编解码错位的问题），在 27122 上抓报文、从 larp 目录启动假主机（读得到 `coop-spawn.txt`，所以会发 SPWN）、
 启动假客机绕集合点走 6 秒再关掉（触发 KILL），最后打一张表：
 
 ```
@@ -79,12 +79,12 @@ KILL    len=4    >=1      3      PASS
 
 session   expected                result
 world     world keys from the peer PASS
-actors    mirrored actor announced PASS
+actors    herd of 3 announced      PASS
 chat      message delivered      PASS
 kick      peer told to leave     PASS
 
 mirror    expected                result
-ACRE      mirror body requested  PASS
+ACRE      3 mirrors requested    PASS
 
 SELFTEST PASS - the plugin and CoopBody speak the same protocol
 ```

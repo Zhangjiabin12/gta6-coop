@@ -2188,7 +2188,7 @@ pub fn client_probe(addr: &str, passphrase: &str, name: &str, action: Option<&st
                     }));
                     println!("sent kick");
                 }
-                "actors" => {
+                "actors" | "actors_many" => {
                     ACTORS.lock().unwrap().push(Actor {
                         id: 0xA11CE,
                         class: 1,
@@ -2198,6 +2198,25 @@ pub fn client_probe(addr: &str, passphrase: &str, name: &str, action: Option<&st
                         owner: 7,
                         epoch: 1,
                     });
+                    if action == "actors_many" {
+                        // three actors: enough to catch an encoder/decoder stride mismatch
+                        let mut list = ACTORS.lock().unwrap();
+                        for k in 1..3u64 {
+                            list.push(Actor {
+                                id: 0xA11CE + k,
+                                class: 1 + k as u16,
+                                name_hash: 0x1234 + k as u32,
+                                pos: [6.0 + 2.0 * k as f32, 1.5, 3.0],
+                                rot: 0.5,
+                                owner: 7,
+                                epoch: 1 + k as u32,
+                            });
+                        }
+                        let n = list.len();
+                        drop(list);
+                        println!("injected {n} actors");
+                    } else {
+                    }
                     println!("injected 1 actor");
                 }
                 "world" => {

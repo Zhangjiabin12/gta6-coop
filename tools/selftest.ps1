@@ -97,7 +97,7 @@ Start-Sleep -Seconds 6
 Stop-Process -Id $c1b.Id -Force -ErrorAction SilentlyContinue
 Start-Sleep -Milliseconds 500
 
-$c2 = Start-Process $bot -ArgumentList "127.0.0.1:$Port",'probe','actor1','actors' -WorkingDirectory $GameDir -PassThru -WindowStyle Hidden
+$c2 = Start-Process $bot -ArgumentList "127.0.0.1:$Port",'probe','actor1','actors_many' -WorkingDirectory $GameDir -PassThru -WindowStyle Hidden
 Start-Sleep -Seconds 6
 Stop-Process -Id $c2.Id -Force -ErrorAction SilentlyContinue
 Start-Sleep -Seconds 1
@@ -105,7 +105,7 @@ Stop-Process -Id $h2.Id -Force -ErrorAction SilentlyContinue
 
 $hostText = if (Test-Path $hostLog) { Get-Content $hostLog -Raw } else { "" }
 $worldOk = $hostText -match 'world keys: \d+ entrie'
-$actorOk = $hostText -match 'actor herd of \d+ entit'
+$actorOk = $hostText -match 'actor herd of 3 entit'
 $chatOk = $hostText -match '\[chat\] hello from the bot'
 Write-Host ""
 Write-Host "session   expected                result"
@@ -123,11 +123,11 @@ if (-not $kickOk) { $fail++ }
 # --- mirror (§8.3): the host must ask CoopBody for a body for each actor it hears -----------
 # The request is visible in the host's own log; the packets themselves are covered by the manual
 # checks in TEST-PLAN (ACRE len=20, then AMOV len=20 four times a second).
-$acreOk = $hostText -match 'mirror 0x[0-9A-F]+ requested'
+$acreOk = ([regex]::Matches($hostText, 'mirror 0x[0-9A-F]+ requested')).Count -ge 3
 Write-Host ""
 Write-Host "mirror    expected                result"
 Write-Host "--------  ----------------------  ------"
-"{0,-9} {1,-22} {2}" -f 'ACRE', 'mirror body requested', $(if ($acreOk) { 'PASS' } else { 'FAIL' })
+"{0,-9} {1,-22} {2}" -f 'ACRE', '3 mirrors requested', $(if ($acreOk) { 'PASS' } else { 'FAIL' })
 if (-not $acreOk) { $fail++ }
 
 Write-Host ""
