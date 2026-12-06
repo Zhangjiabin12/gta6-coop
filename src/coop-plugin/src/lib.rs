@@ -1359,6 +1359,9 @@ fn run_session(mut stream: TcpStream, cfg: &Config, client: bool) -> std::io::Re
         logf!("coop: asked CoopBody to delete the peer's body");
     }
     slot_left(PEER_SLOT.load(Ordering::Relaxed));
+    *BODY_POS.lock().unwrap() = None;
+    BODY_AT.store(0, Ordering::Relaxed);
+    LABEL_ON.store(false, Ordering::Relaxed);   // the name goes away with the body
     // §7.2: the save container is claimed only while the peer is connected
     {
         let mut names = SAVE_NAMES.lock().unwrap();
@@ -1898,7 +1901,7 @@ unsafe extern "system" fn script_main(_: *mut c_void) {
             logf!("coop: player ref {:#X}:{:#X} at {:.1} {:.1} {:.1}", me.lo, me.hi, coords[0], coords[1], coords[2]);
         }
         // the peer's name sits over their head: project the body up 2 m, 10 Hz
-        if peer_connected && body.lo != 0 && last_label.elapsed() >= Duration::from_millis(100) {
+        if peer_connected && BODY_POS.lock().unwrap().is_some() && last_label.elapsed() >= Duration::from_millis(100) {
             last_label = Instant::now();
             let (px, py, pz) = body_anchor();   // where the body really is
             let api = api();
