@@ -42,6 +42,19 @@ Get-ChildItem D:\AAA\GTA6\_dl\larp\bin\shvi\plugins -Filter 'coop.asi' | Select 
 
 ---
 
+## 0.4 单元测试（不需要游戏，1 秒）
+
+```powershell
+cargo test --release --manifest-path D:\AAA\GTA6\_src\coop-rs\Cargo.toml
+```
+
+两项，验证协议层最容易出错的地方：
+
+```
+test frame_tests::a_split_frame_is_read_whole    ... ok     一个帧分两片到达也能完整读出
+test frame_tests::an_empty_socket_returns_would_block ... ok  没有数据时立刻返回，不卡住发送
+```
+
 ## 0.5 协议自测（不需要游戏，10 秒）
 
 一条命令跑完，脚本在 `tools\selftest.ps1`：

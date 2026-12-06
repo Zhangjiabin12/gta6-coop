@@ -524,7 +524,7 @@ fn transcript_of(a: &[u8], b: &[u8]) -> [u8; 32] {
 /// Reads exactly `buf.len()` bytes, tolerating the short read timeouts the loop relies on.
 /// A frame must never be torn apart by a 500 ms timeout: that used to end the session with
 /// "failed to fill whole buffer" whenever a real client's frame arrived in two pieces.
-fn read_exact_retry(s: &mut TcpStream, buf: &mut [u8]) -> std::io::Result<()> {
+fn read_exact_retry(s: &mut TcpStream, buf: &mut [u8], must_complete: bool) -> std::io::Result<()> {
     let mut got = 0usize;
     let deadline = Instant::now() + Duration::from_secs(10);
     while got < buf.len() {
@@ -534,8 +534,10 @@ fn read_exact_retry(s: &mut TcpStream, buf: &mut [u8]) -> std::io::Result<()> {
             Err(e) if e.kind() == std::io::ErrorKind::WouldBlock
                 || e.kind() == std::io::ErrorKind::TimedOut =>
             {
-                // nothing of this frame has arrived yet: let the caller's loop continue
-                if got == 0 {
+                // nothing of this buffer has arrived yet. For the head that means "no frame", so the
+                // caller's loop may continue; for the payload the head is already consumed — returning
+                // now would desynchronise the stream, so wait for it.
+                if got == 0 && !must_complete {
                     return Err(e);
                 }
                 if Instant::now() > deadline {
@@ -550,14 +552,14 @@ fn read_exact_retry(s: &mut TcpStream, buf: &mut [u8]) -> std::io::Result<()> {
 
 fn read_frame(s: &mut TcpStream, seal: Option<&mut Seal>) -> std::io::Result<(u16, Vec<u8>)> {
     let mut head = [0u8; 6];
-    read_exact_retry(s, &mut head)?;
+    read_exact_retry(s, &mut head, false)?;
     let len = u32::from_le_bytes([head[0], head[1], head[2], head[3]]) as usize;
     let kind = u16::from_le_bytes([head[4], head[5]]);
     if len > MAX_PAYLOAD {
         return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "frame too large"));
     }
     let mut payload = vec![0u8; len];
-    read_exact_retry(s, &mut payload)?;
+    read_exact_retry(s, &mut payload, true)?;
     match seal {
         None => Ok((kind, payload)),
         Some(seal) => {
@@ -2351,4 +2353,61 @@ pub unsafe extern "system" fn shvi_plugin_unload() {
 #[allow(dead_code)]
 unsafe fn cstr(p: *const c_char) -> String {
     CStr::from_ptr(p).to_string_lossy().into_owned()
+}
+
+#[cfg(test)]
+mod frame_tests {
+    use super::*;
+    use std::io::Write;
+    use std::net::{TcpListener, TcpStream};
+
+    fn pair() -> (TcpStream, TcpStream) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let client = TcpStream::connect(addr).unwrap();
+        let (server, _) = listener.accept().unwrap();
+        (client, server)
+    }
+
+    /// §2.1: a frame that arrives in two pieces must still be read, even though the reader's
+    /// socket timeout is shorter than the gap between the pieces.
+    #[test]
+    fn a_split_frame_is_read_whole() {
+        let (mut writer, mut reader) = pair();
+        reader.set_read_timeout(Some(Duration::from_millis(200))).unwrap();
+
+        let payload = b"hello co-op".to_vec();
+        let mut head = Vec::new();
+        head.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+        head.extend_from_slice(&0x0200u16.to_le_bytes());
+
+        let h = std::thread::spawn(move || {
+            writer.write_all(&head).unwrap();
+            writer.flush().unwrap();
+            std::thread::sleep(Duration::from_millis(600));   // longer than the 200 ms timeout
+            writer.write_all(&payload).unwrap();
+            writer.flush().unwrap();
+        });
+
+        let (kind, got) = read_frame(&mut reader, None).expect("the frame must arrive whole");
+        h.join().unwrap();
+        assert_eq!(kind, 0x0200);
+        assert_eq!(got, b"hello co-op".to_vec());
+    }
+
+    /// With nothing on the wire the reader must return WouldBlock quickly, so the session loop can
+    /// keep sending instead of stalling.
+    #[test]
+    fn an_empty_socket_returns_would_block() {
+        let (_writer, mut reader) = pair();
+        reader.set_read_timeout(Some(Duration::from_millis(100))).unwrap();
+        let started = Instant::now();
+        match read_frame(&mut reader, None) {
+            Err(e) => {
+                assert!(e.kind() == std::io::ErrorKind::WouldBlock || e.kind() == std::io::ErrorKind::TimedOut);
+                assert!(started.elapsed() < Duration::from_millis(900), "it must not wait for the 10 s deadline");
+            }
+            Ok(_) => panic!("nothing was sent, so nothing can be read"),
+        }
+    }
 }
