@@ -48,7 +48,7 @@ Get-ChildItem D:\AAA\GTA6\_dl\larp\bin\shvi\plugins -Filter 'coop.asi' | Select 
 cargo test --release --manifest-path D:\AAA\GTA6\_src\coop-rs\Cargo.toml
 ```
 
-八项，覆盖协议与会话层最容易出错的地方：
+九项，覆盖协议、会话与标签定位最容易出错的地方：
 
 ```
 test frame_tests::a_split_frame_is_read_whole           ... ok   一个帧分两片到达也能完整读出
@@ -59,6 +59,7 @@ test frame_tests::spawn_text_is_parsed                  ... ok   coop-spawn.txt 
 test frame_tests::an_actor_round_trips                  ... ok   Actor 编解码一致（曾经差 4 字节）
 test frame_tests::a_taken_save_is_refused               ... ok   同存档被占用 → 拒绝；同名重连不算冲突
 test frame_tests::a_released_save_is_free_again         ... ok   离开后释放 → 下一个人能进
+test frame_tests::the_name_follows_the_body             ... ok   名字锚点顺序：身体(3 s 内) → 集合点 → 对端位姿
 ```
 
 ## 0.5 协议自测（不需要游戏，10 秒）

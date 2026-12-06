@@ -801,17 +801,34 @@ static SMOOTH_POSE: Mutex<Option<(f32, f32, f32, f32)>> = Mutex::new(None);
 static BODY_AT: AtomicU64 = AtomicU64::new(0);
 
 /// Where the body really is: CoopBody's report (fresh), else the session spawn, else the peer's pose.
-pub(crate) fn body_anchor() -> (f32, f32, f32) {
-    if let Some(p) = *BODY_POS.lock().unwrap() {
-        if now_ms().saturating_sub(BODY_AT.load(Ordering::Relaxed)) < 3000 {
+/// §5: where the name goes. The body's own report wins while it is fresh, then the session spawn,
+/// then whatever the peer claims. Pure, so the order can be tested.
+fn choose_anchor(
+    body: Option<(f32, f32, f32)>,
+    body_age_ms: u64,
+    spawn: Option<(f32, f32, f32)>,
+    peer: (f32, f32, f32),
+) -> (f32, f32, f32) {
+    if let Some(p) = body {
+        if body_age_ms < 3000 {
             return p;
         }
     }
-    if let Some(s) = *JOIN_AT.lock().unwrap() {
+    if let Some(s) = spawn {
         return s;
     }
-    let p = PEER.lock().unwrap();
-    (p.x, p.y, p.z)
+    peer
+}
+
+pub(crate) fn body_anchor() -> (f32, f32, f32) {
+    let body = *BODY_POS.lock().unwrap();
+    let age = now_ms().saturating_sub(BODY_AT.load(Ordering::Relaxed));
+    let spawn = *JOIN_AT.lock().unwrap();
+    let peer = {
+        let p = PEER.lock().unwrap();
+        (p.x, p.y, p.z)
+    };
+    choose_anchor(body, age, spawn, peer)
 }
 
 pub(crate) fn here() -> (f32, f32, f32, f32) {
@@ -2577,5 +2594,19 @@ mod frame_tests {
         assert_eq!(save_conflict(&names, "bob", "save0"), Some("alice"));
         names.retain(|(n, _)| n != "alice");
         assert_eq!(save_conflict(&names, "bob", "save0"), None);
+    }
+
+    /// §5: the label sits on the body while its report is fresh, then falls back to the session
+    /// spawn, then to whatever the peer claims.
+    #[test]
+    fn the_name_follows_the_body() {
+        let body = Some((1.0, 2.0, 3.0));
+        let spawn = Some((10.0, 20.0, 30.0));
+        let peer = (100.0, 200.0, 300.0);
+        assert_eq!(choose_anchor(body, 0, spawn, peer), (1.0, 2.0, 3.0), "fresh body wins");
+        assert_eq!(choose_anchor(body, 2999, spawn, peer), (1.0, 2.0, 3.0), "still fresh");
+        assert_eq!(choose_anchor(body, 3000, spawn, peer), (10.0, 20.0, 30.0), "stale body falls back to the spawn");
+        assert_eq!(choose_anchor(None, 0, spawn, peer), (10.0, 20.0, 30.0), "no body, spawn set");
+        assert_eq!(choose_anchor(None, 0, None, peer), peer, "nothing known but the peer's claim");
     }
 }
