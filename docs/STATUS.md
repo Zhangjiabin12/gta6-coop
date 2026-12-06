@@ -1,0 +1,44 @@
+# 当前状态与证据
+
+最后更新：2026-12-07 05:30 左右（本轮）
+
+## 结论
+
+代码侧已完成；**游戏内还有四项未验收**（需要实机，见下）。
+
+## 已用证据确认的
+
+| 项 | 方法 | 证据 |
+|---|---|---|
+| 会话握手 / 加密 / 位姿 / 存档隔离 | 假主机 + 假客机（无游戏） | `'tester' joined session 'GTA6'`、`link up`、`save_part`、`first pose` |
+| 插件 → CoopBody 的四种指令 | UDP 抓包（27122） | `CREA len=4 x6`、`SPWN len=16 x3`、`POSE len=20 x83`、`KILL len=4 x3` |
+| 世界键交换（§6） | 假客机发 `world` | 主机日志 `world keys: 2 entrie(s), 2 known` |
+| 镜像 NPC 通告（§8） | 假客机发 `actors` | 主机日志 `actor herd of 1 entity(ies) received` |
+| 客机离开释放存档占用 | 连续两个客机接入同一主机 | 第二个不再被 `save in use` 拒绝 |
+| 造身体（Kerosene 路径） | 实机（2026-12-07 04:33） | `player_story…` 模型加载 `is_ped 1`、`program 0x1E11800000 token 43802`、`created 0x…`、`after create: at -2352.7 -5522.4 8.0 visible 1`、`visible + passive` |
+| 假客机远方位姿被忽略 | 同上 | `pose 4 1 ignored: far from the join place` |
+
+## 未验收（需实机）
+
+| 项 | 判定方式 |
+|---|---|
+| §4 客机加入 → 集合点出人 | `CoopBody.log`：`created 0x…` + `after create … visible 1`，画面有人 |
+| §5 头顶名字 | `shvi.log`：`the peer body reports its place` + `name label at … over the body at <同坐标>` |
+| §6 跟随 | 假客机绕集合点走，身体跟着移动 |
+| §7 离开删除 | `asked CoopBody to delete` + `body deleted (peer left)`，名字同时消失 |
+| §2.5 面板 10 行 | TEST-PLAN 里的表，逐行对日志 |
+
+## 已知风险
+
+1. 本轮之后 `coop.asi` 做过多次改动（存档释放、重建身体、标签触发条件），**没有实机复验**；
+   `CoopBody.asi` 只加了"实体被游戏收走"的检测，创建路径未改。
+2. 标签只在 CoopBody 上报过坐标后才会画；若看不到名字，先确认上报日志。
+3. 假客机的位姿在集合点周围 4 m 绕圈，若想测"远距离瞬移"，给它显式坐标即可。
+
+## 复验命令
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\check-install.ps1
+powershell -ExecutionPolicy Bypass -File tools\selftest.ps1
+# 然后 Play-Larp-2x.cmd → F5 → 设置集合点 → coopbot.exe
+```
