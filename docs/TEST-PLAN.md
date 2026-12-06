@@ -21,38 +21,30 @@ Get-ChildItem D:\AAA\GTA6\_dl\larp\bin\shvi\plugins -Filter 'coop.asi' | Select 
 
 ---
 
-## 0.5 协议自测（不需要游戏，30 秒）
+## 0.5 协议自测（不需要游戏，10 秒）
 
-先确认"session 层 + 给 CoopBody 的指令"是通的，再进游戏，能省很多来回。
-
-```powershell
-# 终端 A：抓 27122（CoopBody 的输入口）
-$cap="$env:TEMP\coop-udp.txt"; Remove-Item $cap -EA 0
-$u=New-Object System.Net.Sockets.UdpClient 27122
-$end=(Get-Date).AddSeconds(12)
-while((Get-Date) -lt $end){ try{ $ep=New-Object System.Net.IPEndPoint([System.Net.IPAddress]::Any,0)
-  $d=$u.Receive([ref]$ep); $t=[Text.Encoding]::ASCII.GetString($d,0,4)
-  Add-Content $cap ("{0} len={1} tag={2}" -f (Get-Date -f HH:mm:ss.fff),$d.Length,$t) } catch { Start-Sleep -Milliseconds 50 } }
-$u.Close(); Get-Content $cap | group {$_.Split('tag=')[1]} | % { $_.Name + ' x' + $_.Count }
-```
+一条命令跑完，脚本在 `tools\selftest.ps1`：
 
 ```powershell
-# 终端 B：假主机 + 假客机
-$bot="D:\AAA\GTA6\_dl\larp\bin\shvi\plugins\coopbot.exe"
-Start-Process $bot -ArgumentList 'host','127.0.0.1:27193','probe'
-Start-Sleep 2
-Start-Process $bot -ArgumentList '127.0.0.1:27193','probe','tester','walk','-2033','-5677','3'
+powershell -ExecutionPolicy Bypass -File D:\AAA\GTA6\_src\gta6-coop\tools\selftest.ps1
 ```
 
-通过标准（终端 A 输出）：
+它会在 27122 上抓报文、从 larp 目录启动假主机（读得到 `coop-spawn.txt`，所以会发 SPWN）、
+启动假客机绕集合点走 6 秒再关掉（触发 KILL），最后打一张表：
 
 ```
-CREA len=4  x6       两个角色各发 3 次：造身体
-POSE len=20 x80+     位姿持续转发（20 字节，带 "POSE" 标签）
-KILL len=4  x3       客机关掉后：删身体
+packet  expected          found  result
+CREA    len=4    >=2      6      PASS
+SPWN    len=16   >=1      3      PASS
+POSE    len=20   >=10     86     PASS
+KILL    len=4    >=1      3      PASS
+
+SELFTEST PASS - the plugin and CoopBody speak the same protocol
 ```
 
-说明：`SPWN`（集合点）只有在**真实主机**里才会发（需要主机自己的坐标），假主机在世界原点且没有位姿，所以自测时看不到它。
+四项全 PASS 才进游戏；任何一项 FAIL 说明插件与 CoopBody 的协议对不上，先修这个再谈画面。
+
+可调参数：`-Port 27195`（假主机端口）、`-Plugins <plugins 目录>`、`-GameDir <larp 目录>`。
 
 ---
 

@@ -1,0 +1,73 @@
+<#
+  selftest.ps1 — 不需要游戏的联机自测。
+
+  它做三件事：
+    1. 在 27122 上抓 CoopBody 的输入报文；
+    2. 从 larp 目录启动假主机（能读到 coop-spawn.txt，所以会发 SPWN）；
+    3. 启动假客机绕集合点走动 6 秒后关闭（触发 KILL）。
+
+  通过标准：CREA >= 2、SPWN >= 1、POSE >= 10、KILL >= 1。
+  用法：powershell -ExecutionPolicy Bypass -File tools\selftest.ps1 [-Port 27195]
+#>
+param(
+  [int]$Port = 27195,
+  [string]$Plugins = "D:\AAA\GTA6\_dl\larp\bin\shvi\plugins",
+  [string]$GameDir = "D:\AAA\GTA6\_dl\larp"
+)
+
+$bot = Join-Path $Plugins 'coopbot.exe'
+if (-not (Test-Path $bot)) { Write-Host "coopbot.exe not found at $bot" -ForegroundColor Red; exit 1 }
+
+$cap = Join-Path $env:TEMP "coop-selftest.txt"
+Remove-Item $cap -Force -ErrorAction SilentlyContinue
+
+$listener = Start-Job -ScriptBlock {
+  param($out)
+  $u = New-Object System.Net.Sockets.UdpClient 27122
+  $end = (Get-Date).AddSeconds(14)
+  while ((Get-Date) -lt $end) {
+    try {
+      $ep = New-Object System.Net.IPEndPoint([System.Net.IPAddress]::Any, 0)
+      $d = $u.Receive([ref]$ep)
+      $tag = [System.Text.Encoding]::ASCII.GetString($d, 0, 4)
+      Add-Content $out ("{0} len={1} tag={2}" -f (Get-Date -Format 'HH:mm:ss.fff'), $d.Length, $tag)
+    } catch { Start-Sleep -Milliseconds 50 }
+  }
+  $u.Close()
+} -ArgumentList $cap
+
+Start-Sleep -Seconds 1
+$hostProc = Start-Process $bot -ArgumentList 'host',"127.0.0.1:$Port",'probe' -WorkingDirectory $GameDir -PassThru -WindowStyle Hidden
+Start-Sleep -Seconds 2
+$client = Start-Process $bot -ArgumentList "127.0.0.1:$Port",'probe','tester','walk' -WorkingDirectory $GameDir -PassThru -WindowStyle Hidden
+Start-Sleep -Seconds 6
+Stop-Process -Id $client.Id -Force -ErrorAction SilentlyContinue
+Start-Sleep -Seconds 1
+Stop-Process -Id $hostProc.Id -Force -ErrorAction SilentlyContinue
+Wait-Job $listener -Timeout 16 | Out-Null
+Remove-Job $listener -Force -ErrorAction SilentlyContinue
+
+$rows = @()
+if (Test-Path $cap) {
+  $rows = Get-Content $cap | ForEach-Object {
+    if ($_ -match 'len=(\d+) tag=(\S*)') { [pscustomobject]@{ tag = $matches[2]; len = [int]$matches[1] } }
+  }
+}
+
+$expect = @{ CREA = @{ min = 2; len = 4 }; SPWN = @{ min = 1; len = 16 }; POSE = @{ min = 10; len = 20 }; KILL = @{ min = 1; len = 4 } }
+$fail = 0
+Write-Host ""
+Write-Host "packet  expected          found  result"
+Write-Host "------  ----------------  -----  ------"
+foreach ($k in 'CREA', 'SPWN', 'POSE', 'KILL') {
+  $n = ($rows | Where-Object { $_.tag -eq $k }).Count
+  $lenOk = (($rows | Where-Object { $_.tag -eq $k } | Select-Object -First 1).len -eq $expect[$k].len)
+  $ok = ($n -ge $expect[$k].min) -and $lenOk
+  if (-not $ok) { $fail++ }
+  "{0,-7} len={1,-4} >={2,-4}   {3,-5}  {4}" -f $k, $expect[$k].len, $expect[$k].min, $n, $(if ($ok) { 'PASS' } else { 'FAIL' })
+}
+
+Write-Host ""
+if ($fail -eq 0) { Write-Host "SELFTEST PASS - the plugin and CoopBody speak the same protocol" -ForegroundColor Green; exit 0 }
+Write-Host "SELFTEST FAIL ($fail item(s)) - see $cap" -ForegroundColor Red
+exit 1
