@@ -76,6 +76,12 @@ $c1 = Start-Process $bot -ArgumentList "127.0.0.1:$Port",'probe','world1','world
 Start-Sleep -Seconds 6
 Stop-Process -Id $c1.Id -Force -ErrorAction SilentlyContinue
 Start-Sleep -Milliseconds 500
+# chat client: the host must print the line it receives
+$c1b = Start-Process $bot -ArgumentList "127.0.0.1:$Port",'probe','chatty','chat' -WorkingDirectory $GameDir -PassThru -WindowStyle Hidden
+Start-Sleep -Seconds 6
+Stop-Process -Id $c1b.Id -Force -ErrorAction SilentlyContinue
+Start-Sleep -Milliseconds 500
+
 $c2 = Start-Process $bot -ArgumentList "127.0.0.1:$Port",'probe','actor1','actors' -WorkingDirectory $GameDir -PassThru -WindowStyle Hidden
 Start-Sleep -Seconds 6
 Stop-Process -Id $c2.Id -Force -ErrorAction SilentlyContinue
@@ -85,13 +91,16 @@ Stop-Process -Id $h2.Id -Force -ErrorAction SilentlyContinue
 $hostText = if (Test-Path $hostLog) { Get-Content $hostLog -Raw } else { "" }
 $worldOk = $hostText -match 'world keys: \d+ entrie'
 $actorOk = $hostText -match 'actor herd of \d+ entit'
+$chatOk = $hostText -match '\[chat\] hello from the bot'
 Write-Host ""
 Write-Host "session   expected                result"
 Write-Host "--------  ----------------------  ------"
 "{0,-9} {1,-22} {2}" -f 'world', 'world keys from the peer', $(if ($worldOk) { 'PASS' } else { 'FAIL' })
 "{0,-9} {1,-22} {2}" -f 'actors', 'mirrored actor announced', $(if ($actorOk) { 'PASS' } else { 'FAIL' })
+"{0,-9} {1,-22} {2}" -f 'chat', 'message delivered', $(if ($chatOk) { 'PASS' } else { 'FAIL' })
 if (-not $worldOk) { $fail++ }
 if (-not $actorOk) { $fail++ }
+if (-not $chatOk) { $fail++ }
 
 Write-Host ""
 if ($fail -eq 0) { Write-Host "SELFTEST PASS - the plugin and CoopBody speak the same protocol" -ForegroundColor Green; exit 0 }

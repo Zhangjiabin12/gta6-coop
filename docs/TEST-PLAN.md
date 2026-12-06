@@ -63,12 +63,13 @@ KILL    len=4    >=1      3      PASS
 session   expected                result
 world     world keys from the peer PASS
 actors    mirrored actor announced PASS
+chat      message delivered      PASS
 
 SELFTEST PASS - the plugin and CoopBody speak the same protocol
 ```
 
-前四项是"插件 → CoopBody 的指令"，后两项是会话层（世界键交换、镜像 NPC 通告）。
-**六项全 PASS 才进游戏**；任何一项 FAIL 说明底层还没通，先修它再谈画面。
+前四项是"插件 → CoopBody 的指令"，后三项是会话层（世界键、镜像 NPC、聊天）（世界键交换、镜像 NPC 通告）。
+**七项全 PASS 才进游戏**；任何一项 FAIL 说明底层还没通，先修它再谈画面。
 
 可调参数：`-Port 27195`（假主机端口）、`-Plugins <plugins 目录>`、`-GameDir <larp 目录>`。
 
