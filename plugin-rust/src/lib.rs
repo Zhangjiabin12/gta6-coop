@@ -404,6 +404,24 @@ struct SlotEntry {
 static SLOTS: Mutex<Vec<(u32, SlotEntry)>> = Mutex::new(Vec::new());
 static PEER_SLOT: AtomicU32 = AtomicU32::new(1);
 
+/// The peer body's own position, reported by CoopBody.asi (the body is made there).
+static BODY_POS: Mutex<Option<(f32, f32, f32)>> = Mutex::new(None);
+static BODY_AT: AtomicU64 = AtomicU64::new(0);
+
+/// Where the body really is: CoopBody's report, else the session spawn, else the peer's pose.
+pub(crate) fn body_anchor() -> (f32, f32, f32) {
+    if let Some(p) = *BODY_POS.lock().unwrap() {
+        if now_ms().saturating_sub(BODY_AT.load(Ordering::Relaxed)) < 3000 {
+            return p;
+        }
+    }
+    if let Some(s) = *JOIN_AT.lock().unwrap() {
+        return s;
+    }
+    let p = PEER.lock().unwrap();
+    (p.x, p.y, p.z)
+}
+
 pub(crate) fn slot_admit(slot: u32, name: &str) {
     let mut slots = SLOTS.lock().unwrap();
     match slots.iter_mut().find(|(s, _)| *s == slot) {
@@ -1536,6 +1554,28 @@ fn session_spawn() -> Option<(f32, f32, f32, f32)> {
     None
 }
 
+/// Listens for CoopBody's "BODY x y z" reports (it owns the peer body's entity).
+fn body_pos_thread() {
+    std::thread::spawn(|| {
+        let Ok(sock) = std::net::UdpSocket::bind("127.0.0.1:27123") else {
+            logf!("coop: cannot listen for the body position (27123)");
+            return;
+        };
+        logf!("coop: listening for the body position on 127.0.0.1:27123");
+        let mut buf = [0u8; 32];
+        loop {
+            match sock.recv_from(&mut buf) {
+                Ok((n, _)) if n >= 16 && &buf[0..4] == b"BODY" => {
+                    let f = |i: usize| f32::from_bits(u32::from_le_bytes([buf[i], buf[i+1], buf[i+2], buf[i+3]]));
+                    *BODY_POS.lock().unwrap() = Some((f(4), f(8), f(12)));
+                    BODY_AT.store(now_ms(), Ordering::Relaxed);
+                }
+                _ => {}
+            }
+        }
+    });
+}
+
 fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -2265,6 +2305,7 @@ pub unsafe extern "system" fn shvi_plugin_load(api_ptr: *const ShviApi) -> i32 {
             break;
         }
     }
+    body_pos_thread();
     let patched = iat::install();
     logf!("coop: GetAsyncKeyState import rewrite: {}", if patched { "done (the panel owns its keys)" } else { "not applied (the game will see panel keys)" });
     let mut data = std::env::current_exe().unwrap_or_default();

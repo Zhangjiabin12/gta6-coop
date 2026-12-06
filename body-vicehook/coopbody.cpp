@@ -248,6 +248,13 @@ void main() {
     ioctlsocket(s, FIONBIO, &nonblocking);   // never block the game's script thread
     logf("listening on UDP 27122 (CREA / SPWN)");
 
+    SOCKET out = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    sockaddr_in to{};
+    to.sin_family = AF_INET;
+    to.sin_port = htons(27123);
+    to.sin_addr.s_addr = inet_addr("127.0.0.1");
+    unsigned long tick = 0;
+
     char buf[64];
     for (;;) {
         sockaddr_in from{}; int fl = sizeof(from);
@@ -302,6 +309,15 @@ void main() {
                 Entity none{};
                 TASK::TASK_GO_TO_COORD_ANY_MEANS(e, walk, 2.0f, none, FALSE, 0, 2.0f);
             }
+        }
+        // report where the body is, so the panel can put the name over its head
+        if (g_have && (++tick % 10) == 0) {
+            Entity e{}; e.a = g_body[0]; e.b = g_body[1];
+            const Vector3 c = ENTITY::GET_ENTITY_COORDS(e, TRUE);
+            char pkt[16] = {'B', 'O', 'D', 'Y'};
+            float v[3] = {c.x, c.y, c.z};
+            std::memcpy(pkt + 4, v, 12);
+            sendto(out, pkt, 16, 0, (sockaddr*)&to, sizeof(to));
         }
         if (g_want && !g_have) {
             g_want = false;
