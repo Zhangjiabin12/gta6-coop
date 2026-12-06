@@ -2,7 +2,28 @@
 
 每一节都有：怎么操作 → 看哪里 → 通过标准。所有日志都是纯文本，`Get-Content <文件> -Tail 30` 即可。
 
-## 0. 前置检查（30 秒）
+## 0. 前置检查（10 秒，脚本）
+
+```powershell
+powershell -ExecutionPolicy Bypass -File D:\AAA\GTA6\_src\gta6-coop\tools\check-install.ps1
+```
+
+输出示例：
+
+```
+ViceHook.dll     ok            907776 bytes  12-07 04:02
+CoopBody.asi     ok            158720 bytes  12-07 05:25
+coop.asi         ok            424448 bytes  12-07 05:22
+coopbot.exe      ok            372224 bytes  12-07 05:22
+CoopBody.model   ok   '0x32EDCFD0174003E8'
+coop-spawn.txt   ok   '-2352.71 -5522.37 7.02 0'
+
+INSTALL OK - start the game with Play-Larp-2x.cmd, then run tools\selftest.ps1 if you like
+```
+
+任何一项 `MISSING` / `TOO SMALL` / `BAD KEY` 都先修它，再往下走。
+
+## 0.1 手工核对（可选）
 
 ```powershell
 # 文件是否就位

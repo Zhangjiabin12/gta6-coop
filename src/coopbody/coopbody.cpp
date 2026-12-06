@@ -1,5 +1,10 @@
 // CoopBody - the co-op mod's peer body, made on ViceHook (the host Kerosene uses successfully).
-// Protocol on UDP 27121: "SPWN" + x,y,z (16 bytes) = where to put the body, "CREA" (4 bytes) = make one.
+// Protocol on UDP 127.0.0.1:27122 (from coop.asi):
+//   CREA (4)                  make the peer's body
+//   SPWN + f32 x,y,z (16)     where the body belongs (the session spawn)
+//   POSE + f32 x,y,z,heading (20)  where the peer is now (>100 m is ignored)
+//   KILL (4)                  the peer left: delete the body
+// and back on 127.0.0.1:27123: BODY + f32 x,y,z (16), the body's own position for the name label.
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
@@ -308,6 +313,16 @@ void main() {
                 Vector3 walk{}; walk.x = g_pose.x; walk.y = g_pose.y; walk.z = g_pose.z;
                 Entity none{};
                 TASK::TASK_GO_TO_COORD_ANY_MEANS(e, walk, 2.0f, none, FALSE, 0, 2.0f);
+            }
+        }
+        // if the game took the body away, forget it so the next CREA makes a new one
+        if (g_have) {
+            Entity e{}; e.a = g_body[0]; e.b = g_body[1];
+            if (!ENTITY::DOES_ENTITY_EXIST(e)) {
+                g_have = false;
+                g_havePose = false;
+                g_body[0] = g_body[1] = 0;
+                logf("body is gone (the game removed it); a new CREA will make another");
             }
         }
         // report where the body is, so the panel can put the name over its head
