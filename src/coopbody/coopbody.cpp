@@ -358,26 +358,29 @@ void main() {
         sockaddr_in from{}; int fl = sizeof(from);
         const int n = recvfrom(s, buf, sizeof(buf), 0, (sockaddr*)&from, &fl);
         if (n == 4 && std::memcmp(buf, "KILL", 4) == 0) {
+            const bool body_was_there = g_have;
             if (g_have) {
                 Entity e{}; e.a = g_body[0]; e.b = g_body[1];
                 Entity ref = e;
-                ENTITY::DELETE_ENTITY(reinterpret_cast<Any>(&ref));   // the delete natives take the address
+                ENTITY::DELETE_ENTITY(reinterpret_cast<Any>(&ref));
                 g_body[0] = g_body[1] = 0;
                 g_have = false;
                 g_havePose = false;
                 logf("body deleted (peer left)");
-                // the mirrored actors belong to that peer too
-                int dropped = 0;
-                for (auto& m : g_mirrors) {
-                    if (m.id != 0) { dropMirror(&m); ++dropped; }
-                }
-                if (dropped) logf("%d mirror(s) dropped with the peer", dropped);
             }
+            // mirrored actors belong to that peer, whether or not its main body still existed
+            int dropped = 0;
+            for (auto& m : g_mirrors) {
+                if (m.id != 0) { dropMirror(&m); ++dropped; }
+            }
+            for (auto& p : g_pendingActors) p.id = 0;
+            if (dropped) logf("%d mirror(s) dropped with the peer", dropped);
+            if (!body_was_there) logf("no body to delete (it was already gone)");
             continue;
         }
         if (n == 4 && std::memcmp(buf, "CREA", 4) == 0) {
             g_want = true;
-            logf("create requested");
+                logf("create requested");
         } else if (n == 20 && std::memcmp(buf, "POSE", 4) == 0) {
             float v[4] = {};
             std::memcpy(v, buf + 4, 16);
