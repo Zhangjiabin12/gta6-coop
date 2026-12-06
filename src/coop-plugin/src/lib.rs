@@ -697,6 +697,24 @@ pub(crate) fn set_client(on: bool) {
 }
 pub(crate) fn is_client() -> bool { ROLE_CLIENT.load(Ordering::Relaxed) }
 pub(crate) fn kick_peer() { KICK_REQ.store(true, Ordering::Relaxed); crate::log("coop: kick requested"); }
+/// The peer body's own position, reported by CoopBody.asi (that plugin owns the entity).
+static BODY_POS: Mutex<Option<(f32, f32, f32)>> = Mutex::new(None);
+static BODY_AT: AtomicU64 = AtomicU64::new(0);
+
+/// Where the body really is: CoopBody's report (fresh), else the session spawn, else the peer's pose.
+pub(crate) fn body_anchor() -> (f32, f32, f32) {
+    if let Some(p) = *BODY_POS.lock().unwrap() {
+        if now_ms().saturating_sub(BODY_AT.load(Ordering::Relaxed)) < 3000 {
+            return p;
+        }
+    }
+    if let Some(s) = *JOIN_AT.lock().unwrap() {
+        return s;
+    }
+    let p = PEER.lock().unwrap();
+    (p.x, p.y, p.z)
+}
+
 pub(crate) fn here() -> (f32, f32, f32, f32) {
     (
         f32::from_bits(HERE_X.load(Ordering::Relaxed)),
@@ -1331,6 +1349,14 @@ fn run_session(mut stream: TcpStream, cfg: &Config, client: bool) -> std::io::Re
         }
     }
     PEER.lock().unwrap().connected = false;
+    // CoopBody owns the peer's body: ask it to delete it
+    if let Ok(sock) = std::net::UdpSocket::bind("127.0.0.1:0") {
+        for _ in 0..3 {
+            let _ = sock.send_to(&0x4C4C_494Bu32.to_le_bytes(), "127.0.0.1:27122");
+            std::thread::sleep(Duration::from_millis(40));
+        }
+        logf!("coop: asked CoopBody to delete the peer's body");
+    }
     slot_left(PEER_SLOT.load(Ordering::Relaxed));
     // §7.3: a restore point for the client, taken from its last known pose
     if client {
@@ -1376,6 +1402,31 @@ fn session_spawn() -> Option<(f32, f32, f32, f32)> {
     }
     crate::log("coop: the join place is not known yet");
     None
+}
+
+/// CoopBody.asi reports where the body is ("BODY x y z"), for the name label.
+fn body_pos_thread() {
+    std::thread::spawn(|| {
+        let Ok(sock) = std::net::UdpSocket::bind("127.0.0.1:27123") else {
+            logf!("coop: cannot listen for the body position (27123)");
+            return;
+        };
+        logf!("coop: listening for the body position on 127.0.0.1:27123");
+        let mut buf = [0u8; 32];
+        loop {
+            if let Ok((n, _)) = sock.recv_from(&mut buf) {
+                if n >= 16 && &buf[0..4] == b"BODY" {
+                    let f = |i: usize| f32::from_bits(u32::from_le_bytes([buf[i], buf[i+1], buf[i+2], buf[i+3]]));
+                    *BODY_POS.lock().unwrap() = Some((f(4), f(8), f(12)));
+                    BODY_AT.store(now_ms(), Ordering::Relaxed);
+                    static SAID: AtomicBool = AtomicBool::new(false);
+                    if !SAID.swap(true, Ordering::Relaxed) {
+                        logf!("coop: the peer body reports its place: {:.1} {:.1} {:.1} (the name label uses it)", f(4), f(8), f(12));
+                    }
+                }
+            }
+        }
+    });
 }
 
 fn now_ms() -> u64 {
@@ -1831,21 +1882,12 @@ unsafe extern "system" fn script_main(_: *mut c_void) {
         // the peer's name sits over their head: project the body up 2 m, 10 Hz
         if peer_connected && body.lo != 0 && last_label.elapsed() >= Duration::from_millis(100) {
             last_label = Instant::now();
+            let (px, py, pz) = body_anchor();   // where the body really is
             let api = api();
             if api.native_exists.map_or(0, |f| f(engine_hash("GET_SCREEN_COORD_FROM_WORLD_COORD"))) != 0 {
                 unsafe { PROJ_SX = -1.0; PROJ_SY = -1.0; }
                 if let (Some(init), Some(push), Some(call)) = (api.native_init, api.native_push64, api.native_call) {
                     (init)(engine_hash("GET_SCREEN_COORD_FROM_WORLD_COORD"));
-                    let (px, py, pz) = {
-                        let b = body_get();
-                        let mut bp = [0f32; 3];
-                        if b.lo != 0 && entity_coords(b, &mut bp) {
-                            (bp[0], bp[1], bp[2])
-                        } else {
-                            let p = PEER.lock().unwrap();
-                            (p.x, p.y, p.z)
-                        }
-                    };
                     (push)(pack_xy(px, py));
                     (push)(fbits(pz + 1.9));
                     (push)(std::ptr::addr_of_mut!(PROJ_SX) as u64);
@@ -1859,8 +1901,7 @@ unsafe extern "system" fn script_main(_: *mut c_void) {
                     *LABEL_NX.lock().unwrap() = sx;
                     *LABEL_NY.lock().unwrap() = sy;
                     if !LABEL_LOGGED.swap(true, Ordering::Relaxed) {
-                        logf!("coop: name label at {sx:.3} {sy:.3} over the body at {:.1} {:.1} {:.1}",
-                              coords_b[0], coords_b[1], coords_b[2]);
+                          logf!("coop: name label at {sx:.3} {sy:.3} over the body at {px:.1} {py:.1} {pz:.1}");
                     }
                 }
             }
@@ -2059,6 +2100,7 @@ pub unsafe extern "system" fn shvi_plugin_load(api_ptr: *const ShviApi) -> i32 {
             break;
         }
     }
+    body_pos_thread();
     let patched = iat::install();
     logf!("coop: GetAsyncKeyState import rewrite: {}", if patched { "done (the panel owns its keys)" } else { "not applied (the game will see panel keys)" });
     let mut data = std::env::current_exe().unwrap_or_default();
