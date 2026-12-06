@@ -1,0 +1,11 @@
+target/
+bin/
+obj/
+*.asi
+*.dll
+*.lib
+*.exp
+*.obj
+*.log
+*.pdb
+

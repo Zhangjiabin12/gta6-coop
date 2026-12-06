@@ -1,0 +1,19 @@
+[package]
+name = "coop"
+version = "2.0.0"
+edition = "2021"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+path = "src/lib.rs"
+
+[profile.release]
+opt-level = 2
+panic = "abort"
+
+[dependencies]
+chacha20poly1305 = "0.10"
+blake2 = "0.10"
+x25519-dalek = { version = "2", features = ["static_secrets"] }
+rand_core = { version = "0.6", features = ["getrandom"] }
+getrandom = "0.2"
