@@ -401,8 +401,14 @@ void main() {
             if (Mirror* m = findMirror(id)) {
                 std::memcpy(m->pos, v, 12);
                 Entity e{}; e.a = m->e[0]; e.b = m->e[1];
-                Vector3 t{}; t.x = v[0]; t.y = v[1]; t.z = v[2];
-                ENTITY::SET_ENTITY_COORDS(e, t, FALSE, FALSE, FALSE, TRUE, -1.0f);
+                if (!ENTITY::DOES_ENTITY_EXIST(e)) {
+                    m->id = 0;
+                    m->e[0] = m->e[1] = 0;
+                    logf("mirror 0x%X vanished; it will be requested again", id);
+                } else {
+                    Vector3 t{}; t.x = v[0]; t.y = v[1]; t.z = v[2];
+                    ENTITY::SET_ENTITY_COORDS(e, t, FALSE, FALSE, FALSE, TRUE, -1.0f);
+                }
             }
         } else if (n == 8 && std::memcmp(buf, "ADEL", 4) == 0) {
             unsigned int id = 0; std::memcpy(&id, buf + 4, 4);

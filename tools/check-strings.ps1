@@ -21,7 +21,8 @@ $need = if ($Kind -eq 'body') {
     'body deleted (peer left)',
     'body is gone (the game removed it)',
     'mirror 0x',
-    'mirror(s) dropped with the peer'
+    'mirror(s) dropped with the peer',
+    'vanished; it will be requested again'
   )
 } else {
   @(
