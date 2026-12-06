@@ -699,6 +699,9 @@ pub(crate) fn is_client() -> bool { ROLE_CLIENT.load(Ordering::Relaxed) }
 pub(crate) fn kick_peer() { KICK_REQ.store(true, Ordering::Relaxed); crate::log("coop: kick requested"); }
 /// The peer body's own position, reported by CoopBody.asi (that plugin owns the entity).
 static BODY_POS: Mutex<Option<(f32, f32, f32)>> = Mutex::new(None);
+/// §5.2: the pose actually used for the body, moved towards the peer's latest report instead of
+/// snapping to it (a 20 Hz stream would otherwise make the body twitch).
+static SMOOTH_POSE: Mutex<Option<(f32, f32, f32, f32)>> = Mutex::new(None);
 static BODY_AT: AtomicU64 = AtomicU64::new(0);
 
 /// Where the body really is: CoopBody's report (fresh), else the session spawn, else the peer's pose.
@@ -1164,9 +1167,25 @@ fn run_session(mut stream: TcpStream, cfg: &Config, client: bool) -> std::io::Re
                             *guard = std::net::UdpSocket::bind("127.0.0.1:0").ok();
                         }
                         if let Some(sock) = guard.as_ref() {
+                            // §5.2: move towards the peer instead of snapping (35% per packet)
+                            let (sx, sy, sz, sh) = {
+                                let mut g = SMOOTH_POSE.lock().unwrap();
+                                let k = 0.35f32;
+                                let n = match *g {
+                                    Some((px0, py0, pz0, ph0)) => (
+                                        px0 + (peer.x - px0) * k,
+                                        py0 + (peer.y - py0) * k,
+                                        pz0 + (peer.z - pz0) * k,
+                                        ph0 + (peer.heading - ph0) * k,
+                                    ),
+                                    None => (peer.x, peer.y, peer.z, peer.heading),
+                                };
+                                *g = Some(n);
+                                n
+                            };
                             let mut buf: Vec<u8> = Vec::with_capacity(20);
                             buf.extend_from_slice(&0x4553_4F50u32.to_le_bytes());   // "POSE"
-                            for v in [peer.x, peer.y, peer.z, peer.heading] {
+                            for v in [sx, sy, sz, sh] {
                                 buf.extend_from_slice(&v.to_bits().to_le_bytes());
                             }
                             let _ = sock.send_to(&buf, "127.0.0.1:27122");
@@ -1360,6 +1379,7 @@ fn run_session(mut stream: TcpStream, cfg: &Config, client: bool) -> std::io::Re
     }
     slot_left(PEER_SLOT.load(Ordering::Relaxed));
     *BODY_POS.lock().unwrap() = None;
+    *SMOOTH_POSE.lock().unwrap() = None;
     BODY_AT.store(0, Ordering::Relaxed);
     LABEL_ON.store(false, Ordering::Relaxed);   // the name goes away with the body
     // §7.2: the save container is claimed only while the peer is connected
