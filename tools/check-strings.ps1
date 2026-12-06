@@ -6,16 +6,30 @@
 
   用法：powershell -File tools\check-strings.ps1 <coop.dll 路径>
 #>
-param([Parameter(Mandatory=$true)][string]$Path)
+param(
+  [Parameter(Mandatory=$true)][string]$Path,
+  [ValidateSet('plugin','body')][string]$Kind = 'plugin'
+)
 if (-not (Test-Path $Path)) { Write-Host "MISSING: $Path" -ForegroundColor Red; exit 1 }
 $text = [System.Text.Encoding]::UTF8.GetString([System.IO.File]::ReadAllBytes($Path))
-$need = @(
-  'the peer body reports its place',
-  'listening for the body position',
-  'asked CoopBody to delete',
-  'asked CoopBody to rebuild',
-  'told CoopBody the join place'
-)
+$need = if ($Kind -eq 'body') {
+  @(
+    'join place',
+    'create requested',
+    'model loaded, is_ped',
+    'visible + passive',
+    'body deleted (peer left)',
+    'body is gone (the game removed it)'
+  )
+} else {
+  @(
+    'the peer body reports its place',
+    'listening for the body position',
+    'asked CoopBody to delete',
+    'asked CoopBody to rebuild',
+    'told CoopBody the join place'
+  )
+}
 $fail = 0
 foreach ($s in $need) {
   $ok = $text.Contains($s)

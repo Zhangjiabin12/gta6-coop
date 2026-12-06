@@ -35,6 +35,17 @@
 2. 标签只在 CoopBody 上报过坐标后才会画；若看不到名字，先确认上报日志。
 3. 假客机的位姿在集合点周围 4 m 绕圈，若想测"远距离瞬移"，给它显式坐标即可。
 
+## 防回归闸门（2026-12-07 第 47-48 轮加入）
+
+| 脚本 | 作用 |
+|---|---|
+| `tools/check-strings.ps1 -Path <coop.dll>` | 检查插件二进制是否含 BODY 上报 / 监听 / KILL / 重建 / 集合点下发 |
+| `tools/check-strings.ps1 -Kind body -Path <CoopBody.asi>` | 检查造人插件是否含 集合点 / 创建 / 模型加载 / 可见保活 / 删除 / 实体消失检测 |
+| `tools/build-all.cmd` | 编译后自动跑上面两检查，任何一条缺失 → 构建失败 |
+| `tools/deploy.cmd` | 部署前再跑一次，缺失 → 不复制 |
+
+刚才两处校验都是 `STRINGS OK`（源码产物与部署中的文件都通过）。
+
 ## 复验命令
 
 ```powershell

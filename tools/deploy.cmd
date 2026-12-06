@@ -18,6 +18,7 @@ if not exist "%GAME%\mods" mkdir "%GAME%\mods"
 copy /y "%REPO%\src\coopbody\CoopBody.asi" "%GAME%\mods\CoopBody.asi" >nul || goto fail
 if not exist "%GAME%\mods\CoopBody.model" echo 0x32EDCFD0174003E8> "%GAME%\mods\CoopBody.model"
 
+powershell -ExecutionPolicy Bypass -File "%REPO%\tools\check-strings.ps1" -Kind body -Path "%REPO%\src\coopbody\CoopBody.asi" || goto fail
 echo Done. Start the game with Play-Larp-2x.cmd
 exit /b 0
 :fail

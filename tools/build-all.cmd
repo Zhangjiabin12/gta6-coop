@@ -23,6 +23,7 @@ cl /nologo /LD /O2 /std:c++17 /EHsc /EHa /DNOMINMAX /DWIN32_LEAN_AND_MEAN ^
    /I "%VICEHOOK%\sdk\inc" coopbody.cpp /Fe:CoopBody.asi ^
    /link "%VICEHOOK%\build_manual\ViceHook.lib" ws2_32.lib psapi.lib user32.lib || (popd & goto fail)
 popd
+powershell -ExecutionPolicy Bypass -File "%REPO%\tools\check-strings.ps1" -Kind body -Path "%REPO%\src\coopbody\CoopBody.asi" || (popd & goto fail)
 echo Built: src\coop-plugin\target\release\coop.dll, src\coopbody\CoopBody.asi
 exit /b 0
 :fail
