@@ -766,7 +766,7 @@ fn actor_bytes(out: &mut Vec<u8>, a: &Actor) {
 }
 
 fn read_actor(buf: &[u8], at: &mut usize) -> Option<Actor> {
-    if *at + 34 > buf.len() {
+    if *at + 38 > buf.len() {
         return None;
     }
     let f = |i: usize| f32::from_bits(u32::from_le_bytes([buf[i], buf[i + 1], buf[i + 2], buf[i + 3]]));
@@ -777,9 +777,9 @@ fn read_actor(buf: &[u8], at: &mut usize) -> Option<Actor> {
         pos: [f(14), f(18), f(22)],
         rot: f(26),
         owner: u32::from_le_bytes([buf[*at + 30], buf[*at + 31], buf[*at + 32], buf[*at + 33]]),
-        epoch: 0,
+        epoch: u32::from_le_bytes([buf[*at + 34], buf[*at + 35], buf[*at + 36], buf[*at + 37]]),
     };
-    *at += 34;
+    *at += 38;
     Some(a)
 }
 
@@ -1506,6 +1506,16 @@ fn run_session(mut stream: TcpStream, cfg: &Config, client: bool) -> std::io::Re
 }
 
 /// The session spawn: `coop-spawn.txt` (x y z heading) when present, else the host's own place.
+/// The contents of coop-spawn.txt: "x y z [heading]". Kept separate from the file lookup so the
+/// parsing rule can be unit-tested.
+fn parse_spawn_text(text: &str) -> Option<(f32, f32, f32, f32)> {
+    let n: Vec<f32> = text.split_whitespace().filter_map(|v| v.parse().ok()).collect();
+    if n.len() < 3 {
+        return None;
+    }
+    Some((n[0], n[1], n[2], *n.get(3).unwrap_or(&0.0)))
+}
+
 fn session_spawn() -> Option<(f32, f32, f32, f32)> {
     // 1) the session spawn the user set from the panel: used as-is, it is their choice
     let exe_dir = std::env::current_exe()
@@ -1519,8 +1529,8 @@ fn session_spawn() -> Option<(f32, f32, f32, f32)> {
     ];
     for path in candidates {
         if let Ok(text) = std::fs::read_to_string(&path) {
-            let n: Vec<f32> = text.split_whitespace().filter_map(|v| v.parse().ok()).collect();
-            if n.len() >= 3 {
+            if let Some(parsed) = parse_spawn_text(&text) {
+                let n = [parsed.0, parsed.1, parsed.2, parsed.3];
                 crate::log(&format!(
                     "coop: session spawn '{}': {:.1} {:.1} {:.1}",
                     path.display(), n[0], n[1], n[2]
@@ -2479,5 +2489,41 @@ mod frame_tests {
             aad: &tampered,
         });
         assert!(opened.is_err(), "a different frame type must fail the tag");
+    }
+
+    /// §3: coop-spawn.txt is "x y z [heading]"; anything shorter is not a point.
+    #[test]
+    fn spawn_text_is_parsed() {
+        assert_eq!(parse_spawn_text("-2352.7 -5522.4 7.0 90"), Some((-2352.7, -5522.4, 7.0, 90.0)));
+        assert_eq!(parse_spawn_text("1 2 3"), Some((1.0, 2.0, 3.0, 0.0)));
+        assert_eq!(parse_spawn_text("  10\t20\n30  ", ), Some((10.0, 20.0, 30.0, 0.0)));
+        assert_eq!(parse_spawn_text("1 2"), None);
+        assert_eq!(parse_spawn_text(""), None);
+        assert_eq!(parse_spawn_text("nonsense"), None);
+    }
+
+    /// §8.1: an actor survives the wire format unchanged.
+    #[test]
+    fn an_actor_round_trips() {
+        let a = Actor {
+            id: 0xA11CE,
+            class: 1,
+            name_hash: 0x1234,
+            pos: [6.0, 1.5, 3.0],
+            rot: 0.5,
+            owner: 7,
+            epoch: 3,
+        };
+        let mut buf = Vec::new();
+        actor_bytes(&mut buf, &a);
+        let mut at = 0usize;
+        let back = read_actor(&buf, &mut at).expect("the actor must be readable");
+        assert_eq!(back.id, a.id);
+        assert_eq!(back.class, a.class);
+        assert_eq!(back.name_hash, a.name_hash);
+        assert_eq!(back.pos, a.pos);
+        assert_eq!(back.rot, a.rot);
+        assert_eq!(back.owner, a.owner);
+        assert_eq!(at, buf.len(), "nothing may be left over");
     }
 }
