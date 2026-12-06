@@ -20,7 +20,7 @@
 | §7.3 还原点 | 断开后回到自己的位置 | `restore.txt` + `RESTORE_AT` | ✅ |
 | §8.1 类表 | `coop-classes.txt` | `actors` 结构（id/class/name_hash） | ✅ |
 | §8.2 id 与归属 | id 稳定、归属明确 | `ACTOR_OFFER/TAKEN/RELEASE` + `owner` | ✅ |
-| §8.3 兴趣与批量 | 150 m 内才同步、按批发送 | — | ⚠️ 未做：当前只有单对端、镜像数量小，先按全量发送（`ACTOR_HERD` 4 Hz）。多人化时再补距离过滤 |
+| §8.3 兴趣与批量 | 150 m 内才同步、按批发送 | `ACTOR_HERD`（4 Hz，每帧最多 200 条） | ⚠️ 部分：批发送已做；**距离过滤明确推迟**——当前单对端、镜像数量小，全量更简单可靠。多人化前必须补，实现点：`ACTORS` 克隆后按与 `SMOOTH_POSE` 的距离过滤 |
 | §9 UI 与操作 | F5 面板、键位接管 | `ui.rs` + `iat.rs` | ✅（10 行、中英切换、游戏外不可见）|
 | §10 失败处理 | 断线、重连、踢人 | `reconnecting peer: slot … reused`、`KICK` | ✅ 部分：网络抖动靠 TCP + 重连；没有主动心跳超时踢人 |
 | §11 里程碑 | 见设计 | — | 代码侧完成，实机验收见 `STATUS.md` |
