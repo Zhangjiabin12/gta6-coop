@@ -1616,7 +1616,18 @@ unsafe extern "system" fn script_main(_: *mut c_void) {
             body_set(EntityRef::default());
             PENDING_TASK.store(0, Ordering::Relaxed);
             ATTEMPTS.store(0, Ordering::Relaxed);
-            log("coop: the body was dropped; asking again");
+            // the body lives in CoopBody.asi: ask it to drop the current one and make a fresh one
+            if let Ok(sock) = std::net::UdpSocket::bind("127.0.0.1:0") {
+                let kill: u32 = 0x4C4C_494B;   // "KILL"
+                let crea: u32 = 0x4145_5243;   // "CREA"
+                let _ = sock.send_to(&kill.to_le_bytes(), "127.0.0.1:27122");
+                std::thread::sleep(Duration::from_millis(120));
+                for _ in 0..3 {
+                    let _ = sock.send_to(&crea.to_le_bytes(), "127.0.0.1:27122");
+                    std::thread::sleep(Duration::from_millis(60));
+                }
+                log("coop: asked CoopBody to rebuild the peer's body (KILL + CREA)");
+            }
         }
         if let Some((rx, ry, rz)) = RESTORE_AT.lock().unwrap().take() {
             if have_me {

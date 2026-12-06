@@ -83,6 +83,24 @@ shvi.log:      coop: listening on 127.0.0.1:27120 (session 'GTA6')
 
 ---
 
+## 2.5 面板每一行的作用（逐条自检）
+
+| 行 | 按 Enter 后应发生 | 判定 |
+|---|---|---|
+| 联机模式 | 开/关切换 | 日志 `mode off` / `mode on` |
+| 界面语言 | 中/英切换 | 面板文字立刻变，日志 `ui language -> English` |
+| 传送到队友 | 你被挪到对端位姿 | `coop: the player was moved to the peer` |
+| 把队友拉过来 | 身体被搬到脚下（同时通知客机过来） | `coop: asked CoopBody to bring the body to us` + `body: brought to the player at …` |
+| 角色 | 主机/客机切换 | 日志 `coop: role -> client/host` |
+| 踢出队友 | 断开该客机 | `coop: kicked …` / 客机侧 `kicked by the host` |
+| 重建对方身体 | 删掉旧身体再造一个 | `coop: asked CoopBody to rebuild the peer's body (KILL + CREA)`，随后 `CoopBody.log` 出现 `body deleted` + `created 0x…` |
+| 设置集合点 | 写入 `coop-spawn.txt` | `coop: session spawn set to …` |
+| 队友 | 只读 | `coop: the peer row is read-only` |
+| 关闭 | 关面板 | 面板消失，游戏按键恢复 |
+
+
+---
+
 ## 3. 设置集合点
 
 **操作**：站到想让队友出现的位置 → F5 → 选中「设置集合点」→ Enter。
