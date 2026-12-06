@@ -1704,7 +1704,13 @@ pub(crate) fn rebuild_body() {
 /// §8.3: keep CoopBody's mirrored actors in step with the herd we received.
 /// ACRE creates, AMOV moves, ADEL deletes — all on 127.0.0.1:27122.
 fn mirror_sync(actors: &[Actor]) {
-    let Ok(sock) = std::net::UdpSocket::bind("127.0.0.1:0") else { return };
+    // one socket for the whole session: a fresh bind four times a second churns ephemeral ports
+    static MIRROR_SOCK: Mutex<Option<std::net::UdpSocket>> = Mutex::new(None);
+    let mut guard = MIRROR_SOCK.lock().unwrap();
+    if guard.is_none() {
+        *guard = std::net::UdpSocket::bind("127.0.0.1:0").ok();
+    }
+    let Some(sock) = guard.as_ref() else { return };
     let mut known = MIRROR_IDS.lock().unwrap();
     let mut alive: Vec<u64> = Vec::new();
     for a in actors {
