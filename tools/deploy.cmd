@@ -7,7 +7,10 @@ if "%GAME%"=="" set GAME=D:\AAA\GTA6\_dl\larp
 
 if not exist "%GAME%\bin\shvi\plugins" ( echo Game folder not found: %GAME% & exit /b 1 )
 
-echo copo.asi  -> %GAME%\bin\shvi\plugins
+echo [check] the binary must contain the co-op features
+powershell -ExecutionPolicy Bypass -File "%REPO%\tools\check-strings.ps1" -Path "%REPO%\src\coop-plugin\target\release\coop.dll" || goto fail
+
+echo coop.asi  -> %GAME%\bin\shvi\plugins
 copy /y "%REPO%\src\coop-plugin\target\release\coop.dll" "%GAME%\bin\shvi\plugins\coop.asi" >nul || goto fail
 
 echo CoopBody.asi -> %GAME%\mods

@@ -8,6 +8,9 @@ if "%VICEHOOK%"=="" set VICEHOOK=D:\AAA\GTA6\_src\vicehook
 echo [1/2] coop.asi (Rust)
 cargo build --release --manifest-path "%REPO%\src\coop-plugin\Cargo.toml" || goto fail
 
+echo [check] coop.dll must contain the co-op features
+powershell -ExecutionPolicy Bypass -File "%REPO%\tools\check-strings.ps1" -Path "%REPO%\src\coop-plugin\target\release\coop.dll" || goto fail
+
 echo [2/2] CoopBody.asi (ViceHook)
 set VCVARS=C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat
 if not exist "%VCVARS%" (

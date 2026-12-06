@@ -979,7 +979,7 @@ fn run_session(mut stream: TcpStream, cfg: &Config, client: bool) -> std::io::Re
         let decided = session_spawn();
         *JOIN_AT.lock().unwrap() = decided.map(|(x, y, z, _)| (x, y, z));
         if let Some(spawn) = decided {
-            // tell body_spawn where to put the peer's body (its own coordinate reads can be stale)
+            // tell CoopBody where to put the peer's body (its own coordinate reads can be stale)
             if let Ok(sock) = std::net::UdpSocket::bind("127.0.0.1:0") {
                 let mut pkt = Vec::with_capacity(16);
                 pkt.extend_from_slice(&0x4E57_5053u32.to_le_bytes());   // "SPWN"
@@ -990,7 +990,7 @@ fn run_session(mut stream: TcpStream, cfg: &Config, client: bool) -> std::io::Re
                     let _ = sock.send_to(&pkt, "127.0.0.1:27122");
                     std::thread::sleep(Duration::from_millis(60));
                 }
-                logf!("coop: told body_spawn the join place {:.1} {:.1} {:.1}", spawn.0, spawn.1, spawn.2);
+                logf!("coop: told CoopBody the join place {:.1} {:.1} {:.1}", spawn.0, spawn.1, spawn.2);
             }
             let mut tp = Vec::with_capacity(16);
             for v in [spawn.0, spawn.1, spawn.2, spawn.3] {
@@ -1005,7 +1005,7 @@ fn run_session(mut stream: TcpStream, cfg: &Config, client: bool) -> std::io::Re
 
     logf!("coop: link up ({} role) — exchanging poses", if client { "client" } else { "host" });
     PEER.lock().unwrap().connected = true;
-    // tell body_spawn.asi to make the peer's body (auto creation is off in its ini)
+    // tell CoopBody.asi to make the peer's body (auto creation is off in its ini)
     {
         if let Ok(sock) = std::net::UdpSocket::bind("127.0.0.1:0") {
             let magic: u32 = 0x4145_5243; // "CREA"
@@ -1013,7 +1013,7 @@ fn run_session(mut stream: TcpStream, cfg: &Config, client: bool) -> std::io::Re
                 let _ = sock.send_to(&magic.to_le_bytes(), "127.0.0.1:27122");
                 std::thread::sleep(Duration::from_millis(120));
             }
-            logf!("coop: asked body_spawn for the peer's body (create packet sent)");
+            logf!("coop: asked CoopBody for the peer's body (create packet sent)");
         }
     }
     stream.set_read_timeout(Some(Duration::from_millis(20)))?;
@@ -1156,7 +1156,7 @@ fn run_session(mut stream: TcpStream, cfg: &Config, client: bool) -> std::io::Re
                     peer.heading = f(12);
                     peer.have_pose = true;
                     peer.at_ms = now_ms();
-                    // hand the pose to body_spawn.asi, which owns the body and its walking
+                    // hand the pose to CoopBody.asi, which owns the body and its walking
                     {
                         static SOCK: Mutex<Option<std::net::UdpSocket>> = Mutex::new(None);
                         let mut guard = SOCK.lock().unwrap();
@@ -1793,7 +1793,7 @@ unsafe extern "system" fn script_main(_: *mut c_void) {
         // the ghost body: ask until one is accepted, then keep it walking to the peer
         let coop_on = ui::COOP_ON.load(Ordering::Relaxed);
         let peer_connected = PEER.lock().unwrap().connected;
-        // the body itself is made by body_spawn.asi (the proven path); here we only follow it
+        // the body itself is made by CoopBody.asi (the proven path); here we only follow it
         let mut coords_b = [0f32; 3];
         {
             let b = body_get();
