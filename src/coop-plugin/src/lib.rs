@@ -1049,7 +1049,7 @@ fn run_session(mut stream: TcpStream, cfg: &Config, client: bool) -> std::io::Re
         // §7.2: the same save container must not be used by two players at once
         {
             let names = SAVE_NAMES.lock().unwrap();
-            if let Some((other, _)) = names.iter().find(|(n, _)| n != &nickname && names.iter().any(|(n2, s2)| n2 != &nickname && s2 == &save_name)) {
+            if let Some(other) = save_conflict(&names, &nickname, &save_name) {
                 let mut refuse = vec![5u8];
                 put_str(&mut refuse, &format!("save_conflict with {other}"));
                 let _ = write_frame(&mut stream, Some(&mut seal), msg::REFUSE, &refuse);
@@ -1514,6 +1514,14 @@ fn parse_spawn_text(text: &str) -> Option<(f32, f32, f32, f32)> {
         return None;
     }
     Some((n[0], n[1], n[2], *n.get(3).unwrap_or(&0.0)))
+}
+
+/// §7.2: who (if anyone) already claims this save container.
+fn save_conflict<'a>(names: &'a [(String, String)], nickname: &str, save: &str) -> Option<&'a str> {
+    names
+        .iter()
+        .find(|(n, s)| n != nickname && s == save)
+        .map(|(n, _)| n.as_str())
 }
 
 fn session_spawn() -> Option<(f32, f32, f32, f32)> {
@@ -2544,5 +2552,30 @@ mod frame_tests {
         assert_eq!(back.rot, a.rot);
         assert_eq!(back.owner, a.owner);
         assert_eq!(at, buf.len(), "nothing may be left over");
+    }
+
+    /// §7.2: a save container may be claimed by one nickname at a time; the same nickname asking
+    /// again is not a conflict (that is a reconnect).
+    #[test]
+    fn a_taken_save_is_refused() {
+        let names = vec![
+            ("alice".to_string(), "save0".to_string()),
+            ("bob".to_string(), "save1".to_string()),
+        ];
+        assert_eq!(save_conflict(&names, "carol", "save0"), Some("alice"));
+        assert_eq!(save_conflict(&names, "carol", "save1"), Some("bob"));
+        assert_eq!(save_conflict(&names, "carol", "save2"), None);
+        assert_eq!(save_conflict(&names, "alice", "save0"), None, "a reconnect is not a conflict");
+        assert_eq!(save_conflict(&[], "alice", "save0"), None);
+    }
+
+    /// Releasing on leave is what lets the next player in; the rule above only works if the table
+    /// is pruned.
+    #[test]
+    fn a_released_save_is_free_again() {
+        let mut names = vec![("alice".to_string(), "save0".to_string())];
+        assert_eq!(save_conflict(&names, "bob", "save0"), Some("alice"));
+        names.retain(|(n, _)| n != "alice");
+        assert_eq!(save_conflict(&names, "bob", "save0"), None);
     }
 }
