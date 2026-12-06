@@ -227,6 +227,15 @@ CoopBody.log:  body deleted (peer left)
 
 ---
 
+## 附：测完把日志打包
+
+```powershell
+powershell -ExecutionPolicy Bypass -File D:\AAA\GTA6\_src\gta6-coop\tools\collect-logs.ps1
+```
+
+生成 `_dist\coop-report-<时间>.txt`，含：部署文件与时间戳、`CoopBody.log` 尾部、
+`shvi.log` 里的 coop 行、`ViceHook.log`、`play.log` 的加载结果。把它发出来即可定位问题。
+
 ## 附：常用命令
 
 ```powershell
