@@ -2369,7 +2369,7 @@ pub fn client_probe(addr: &str, passphrase: &str, name: &str, action: Option<&st
                 }
                 "actors" | "actors_many" => {
                     // put them where the test can see them: next to the session spawn (the host's place)
-                    let (cx, cy, cz) = centre.unwrap_or((0.0, 0.0, 3.0));
+                    
                     let many = action == "actors_many";
                     let count = if many { 3u64 } else { 1u64 };
                     {

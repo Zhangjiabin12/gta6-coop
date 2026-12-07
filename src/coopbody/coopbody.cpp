@@ -442,6 +442,7 @@ void main() {
         } else if (n == 16 && std::memcmp(buf, "SPWN", 4) == 0) {
             std::memcpy(&g_spawn, buf + 4, 12);
             g_haveSpawn = true;
+            g_killAt = 0;   // a new session starts here, so a CREA right after it is legitimate
             logf("join place %.1f %.1f %.1f", g_spawn.x, g_spawn.y, g_spawn.z);
         }
         // keep the body where the peer says it is (teleport when far, otherwise let it walk)

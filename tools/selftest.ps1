@@ -124,11 +124,15 @@ if (-not $kickOk) { $fail++ }
 # The request is visible in the host's own log; the packets themselves are covered by the manual
 # checks in TEST-PLAN (ACRE len=20, then AMOV len=20 four times a second).
 $acreOk = ([regex]::Matches($hostText, 'mirror 0x[0-9A-F]+ requested')).Count -ge 3
+# the test actors must sit near the session spawn, or the host could never see them
+$nearOk = ([regex]::Matches($hostText, 'mirror 0x[0-9A-F]+ requested at -2\d\d\d\.')).Count -ge 1
 Write-Host ""
 Write-Host "mirror    expected                result"
 Write-Host "--------  ----------------------  ------"
 "{0,-9} {1,-22} {2}" -f 'ACRE', '3 mirrors requested', $(if ($acreOk) { 'PASS' } else { 'FAIL' })
+"{0,-9} {1,-22} {2}" -f 'near', 'mirror is near the spawn', $(if ($nearOk) { 'PASS' } else { 'FAIL' })
 if (-not $acreOk) { $fail++ }
+if (-not $nearOk) { $fail++ }
 
 Write-Host ""
 if ($fail -eq 0) { Write-Host "SELFTEST PASS - the plugin and CoopBody speak the same protocol" -ForegroundColor Green; exit 0 }
