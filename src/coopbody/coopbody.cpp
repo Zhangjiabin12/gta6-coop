@@ -419,6 +419,15 @@ void main() {
             logf("join place %.1f %.1f %.1f", g_spawn.x, g_spawn.y, g_spawn.z);
         }
         // keep the body where the peer says it is (teleport when far, otherwise let it walk)
+        // no usable pose: keep the body still instead of letting it wander as an ambient ped
+        if (g_have && !g_havePose) {
+            static unsigned long long last_idle = 0;
+            if (GetTickCount64() - last_idle > 1000) {
+                last_idle = GetTickCount64();
+                Entity e{}; e.a = g_body[0]; e.b = g_body[1];
+                TASK::CLEAR_PED_TASKS_IMMEDIATELY(e, TRUE, FALSE);
+            }
+        }
         if (g_have && g_havePose) {
             // a pose that is hundreds of metres from the join place is not where this peer really is
             if (g_haveSpawn) {

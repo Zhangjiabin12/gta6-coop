@@ -769,7 +769,10 @@ fn read_actor(buf: &[u8], at: &mut usize) -> Option<Actor> {
     if *at + 38 > buf.len() {
         return None;
     }
-    let f = |i: usize| f32::from_bits(u32::from_le_bytes([buf[i], buf[i + 1], buf[i + 2], buf[i + 3]]));
+    // every offset is relative to this record, not to the start of the payload
+    let f = |i: usize| f32::from_bits(u32::from_le_bytes([
+        buf[*at + i], buf[*at + i + 1], buf[*at + i + 2], buf[*at + i + 3],
+    ]));
     let a = Actor {
         id: u64::from_le_bytes(buf[*at..*at + 8].try_into().ok()?),
         class: u16::from_le_bytes([buf[*at + 8], buf[*at + 9]]),
@@ -2118,6 +2121,17 @@ unsafe extern "system" fn script_main(_: *mut c_void) {
                 }
                 let (sx, sy) = unsafe { (PROJ_SX, PROJ_SY) };
                 let ok = sx > 0.0 && sx < 1.0 && sy > 0.0 && sy < 1.0;
+                // say it once per change: a missing label is otherwise invisible in the logs
+                {
+                    static SAID: Mutex<Option<(bool, i32, i32)>> = Mutex::new(None);
+                    let now = (ok, (sx * 1000.0) as i32, (sy * 1000.0) as i32);
+                    let mut last = SAID.lock().unwrap();
+                    if *last != Some(now) {
+                        *last = Some(now);
+                        logf!("coop: label {} screen {:.3} {:.3} (body {:.1} {:.1} {:.1})",
+                              if ok { "shown" } else { "hidden" }, sx, sy, px, py, pz);
+                    }
+                }
                 LABEL_ON.store(ok, Ordering::Relaxed);
                 if ok {
                     *LABEL_NX.lock().unwrap() = sx;
@@ -2614,5 +2628,30 @@ mod frame_tests {
         assert_eq!(choose_anchor(body, 3000, spawn, peer), (10.0, 20.0, 30.0), "stale body falls back to the spawn");
         assert_eq!(choose_anchor(None, 0, spawn, peer), (10.0, 20.0, 30.0), "no body, spawn set");
         assert_eq!(choose_anchor(None, 0, None, peer), peer, "nothing known but the peer's claim");
+    }
+
+    /// §8.3: a herd is a count followed by actor records; every position must survive.
+    #[test]
+    fn a_herd_keeps_every_position() {
+        let actors = vec![
+            Actor { id: 0xA11CE, class: 1, name_hash: 0x1234, pos: [6.0, 1.5, 3.0], rot: 0.5, owner: 7, epoch: 1 },
+            Actor { id: 0xA11CF, class: 2, name_hash: 0x1235, pos: [8.0, 1.5, 3.0], rot: 0.5, owner: 7, epoch: 2 },
+            Actor { id: 0xA11D0, class: 3, name_hash: 0x1236, pos: [10.0, 1.5, 3.0], rot: 0.5, owner: 7, epoch: 3 },
+        ];
+        let mut herd = Vec::new();
+        herd.extend_from_slice(&(actors.len() as u16).to_le_bytes());
+        for a in actors.iter() {
+            actor_bytes(&mut herd, a);
+        }
+        let n = u16::from_le_bytes([herd[0], herd[1]]) as usize;
+        let mut at = 2usize;
+        for want in actors.iter() {
+            let got = read_actor(&herd, &mut at).expect("actor readable");
+            assert_eq!(got.id, want.id);
+            assert_eq!(got.pos, want.pos, "position lost for id {:#X}", want.id);
+            assert_eq!(got.epoch, want.epoch);
+        }
+        assert_eq!(at, herd.len(), "the herd must be consumed exactly");
+        assert_eq!(n, 3);
     }
 }
