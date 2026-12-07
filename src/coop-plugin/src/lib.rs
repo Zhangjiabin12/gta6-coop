@@ -882,7 +882,9 @@ unsafe fn probe_projection(px: f32, py: f32, pz: f32) {
 
 
 unsafe fn project_label(x: f32, y: f32, z: f32) -> (bool, f32, f32) {
-    const GET_SCREEN_COORD: u64 = 0x3374_F139_34AF_2850;
+    // Measured in-game (19:05): the name-based lookup answers — ret 0x1, out 0.611 0.515 — while the
+    // constant vicex-coop uses returns 0 in this build. Keep the name.
+    let get_screen_coord: u64 = engine_hash("GET_SCREEN_COORD_FROM_WORLD_COORD");
     let api = api();
     let (Some(init), Some(push), Some(call)) = (api.native_init, api.native_push64, api.native_call) else {
         return (false, -1.0, -1.0);
@@ -890,7 +892,7 @@ unsafe fn project_label(x: f32, y: f32, z: f32) -> (bool, f32, f32) {
     let mut sx = AlignedPair([0, 0]);
     let mut sy = AlignedPair([0, 0]);
 
-    (init)(GET_SCREEN_COORD);
+    (init)(get_screen_coord);
     (push)(pack_xy(x, y));
     (push)(fbits(z));
     (push)(std::ptr::addr_of_mut!(sx) as u64);
