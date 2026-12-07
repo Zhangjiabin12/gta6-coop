@@ -1384,6 +1384,7 @@ fn run_session(mut stream: TcpStream, cfg: &Config, client: bool) -> std::io::Re
     let mut last_rx = Instant::now();
     let mut last_ping = Instant::now();
     let mut last_pose = Instant::now();
+    let mut last_bag = Instant::now();
     let mut last_herd = Instant::now();
     let mut last_life = Instant::now();
     loop {
@@ -1423,6 +1424,25 @@ fn run_session(mut stream: TcpStream, cfg: &Config, client: bool) -> std::io::Re
                     actor_bytes(&mut herd, a);
                 }
                 let _ = write_frame(&mut stream, Some(&mut seal), msg::ACTOR_HERD, &herd);
+                }
+
+                // §6 state bag: the host's clock is the truth; the peer follows it
+                if !client && last_bag.elapsed() >= Duration::from_secs(2) {
+                    last_bag = Instant::now();
+                    if let Some((h, m)) = unsafe { read_clock() } {
+                        let mut part = Vec::new();
+                        part.extend_from_slice(&0u16.to_le_bytes());
+                        part.extend_from_slice(&1u16.to_le_bytes());
+                        part.extend_from_slice(&1u16.to_le_bytes());
+                        part.extend_from_slice(&KEY_CLOCK.to_le_bytes());
+                        part.push(3);
+                        part.extend_from_slice(&((h * 100 + m) as u32).to_le_bytes());
+                        let _ = write_frame(&mut stream, Some(&mut seal), msg::WORLD_SET, &part);
+                        static SAID_CLOCK: AtomicI32 = AtomicI32::new(-1);
+                        if SAID_CLOCK.swap(h * 100 + m, Ordering::Relaxed) != h * 100 + m {
+                            logf!("coop: our clock {h:02}:{m:02} pushed to the peer (§6)");
+                        }
+                    }
             }
         }
 
@@ -1647,6 +1667,15 @@ fn run_session(mut stream: TcpStream, cfg: &Config, client: bool) -> std::io::Re
                                 None => keys.push((k, kind, v)),
                             }
                             got += 1;
+                        }
+                        // the clock is not stored, it is applied (§6 state bag from the host)
+                        if let Some((_, _, v)) = keys.iter().find(|(k, _, _)| *k == KEY_CLOCK).copied() {
+                            let (h, m) = ((v / 100) as i32 % 24, (v % 100) as i32);
+                            unsafe { apply_clock(h, m) };
+                            static SAID_C: AtomicI32 = AtomicI32::new(-1);
+                            if SAID_C.swap(v as i32, Ordering::Relaxed) != v as i32 {
+                                logf!("coop: they follow the host's clock ({h:02}:{m:02})");
+                            }
                         }
                         logf!("coop: world keys: {got} entrie(s), {} known", keys.len());
                     }
