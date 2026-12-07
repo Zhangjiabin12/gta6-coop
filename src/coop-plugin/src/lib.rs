@@ -211,6 +211,20 @@ unsafe fn player_state(me: EntityRef) -> (u16, u64, u32, u16) {
 /// §8.1/§8.3: the peds around us become actors. Called from the script callback once a second.
 /// Only what is inside the 150 m interest radius enters the table, so the herd never carries the
 /// whole world.
+/// How far a ped has to be before it enters or leaves the set we announce. Two thresholds, so an
+/// actor sitting on the edge does not flicker in and out of the peer's world every second.
+const INTEREST_IN: f32 = 200.0;
+const INTEREST_OUT: f32 = 300.0;
+
+fn inside_interest(was_inside: bool, distance: f32) -> bool {
+    if was_inside {
+        distance <= INTEREST_OUT
+    } else {
+        distance <= INTEREST_IN
+    }
+}
+
+
 unsafe fn collect_nearby_actors(me: EntityRef) {
     if !MIRROR_ON.load(Ordering::Relaxed) {
         return;   // the host's world is the truth: nothing to collect
@@ -226,6 +240,8 @@ unsafe fn collect_nearby_actors(me: EntityRef) {
     if !entity_coords(me, &mut mine) {
         return;
     }
+    // what we announced last second: an actor already listed keeps its place until 300 m
+    let previous: Vec<u64> = ACTORS.lock().unwrap().iter().map(|a| a.id).collect();
     let mut found: Vec<Actor> = Vec::new();
     for r in refs.iter().take((n as usize).min(refs.len())) {
         if (r.lo == 0 && r.hi == 0) || (r.lo == me.lo && r.hi == me.hi) {
@@ -237,8 +253,10 @@ unsafe fn collect_nearby_actors(me: EntityRef) {
         }
         let dx = c[0] - mine[0];
         let dy = c[1] - mine[1];
-        if (dx * dx + dy * dy).sqrt() > 150.0 {
-            continue;   // outside the interest radius
+        let id = ((((r.lo ^ r.hi) as u32) | 1) as u64).max(1);
+        let was_inside = previous.iter().any(|p| *p == id);
+        if !inside_interest(was_inside, (dx * dx + dy * dy).sqrt()) {
+            continue;   // outside the interest radius (200 m in, 300 m out)
         }
         found.push(Actor {
             id: ((((r.lo ^ r.hi) as u32) | 1) as u64).max(1),
@@ -2937,5 +2955,17 @@ mod frame_tests {
         }
         assert_eq!(at, herd.len(), "the herd must be consumed exactly");
         assert_eq!(n, 3);
+    }
+
+    /// §8.3: an actor on the edge must not flicker. 200 m to enter, 300 m to leave.
+    #[test]
+    fn the_interest_radius_has_hysteresis() {
+        assert!(inside_interest(false, 199.0), "new actor inside 200 m enters");
+        assert!(!inside_interest(false, 201.0), "new actor beyond 200 m stays out");
+        assert!(inside_interest(true, 299.0), "listed actor stays until 300 m");
+        assert!(!inside_interest(true, 301.0), "listed actor leaves beyond 300 m");
+        // the gap itself is the point: 250 m is out for a new actor, but keeps a listed one
+        assert!(!inside_interest(false, 250.0));
+        assert!(inside_interest(true, 250.0));
     }
 }
