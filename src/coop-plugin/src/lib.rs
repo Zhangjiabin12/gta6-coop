@@ -920,7 +920,7 @@ unsafe fn project_label(x: f32, y: f32, z: f32) -> (bool, f32, f32) {
 /// (a single number, metres) so the offset can be dialled in without rebuilding.
 fn label_height() -> f32 {
     static LAST: Mutex<Option<f32>> = Mutex::new(None);
-    let mut value = 1.0f32;   // dialled in against the body in-game (1.0 sits on the head)
+    let mut value = 0.8f32;   // dialled in against the body in-game (0.8 sits on the head)
     let exe_dir = std::env::current_exe()
         .ok()
         .and_then(|p| p.parent().map(|d| d.to_path_buf()))
