@@ -89,11 +89,26 @@ powershell -ExecutionPolicy Bypass -File D:\AAA\GTA6\_src\gta6-coop\tools\verify
 
 ## 6. 如果要真人对真人（两个游戏实例）
 
-1. 第一台：正常进世界，F5 面板确认模式是"主机"；
-2. 第二台：把 `coop-pass.txt` 里的口令写成一样，模式改成"客机"，地址填第一台的 IP:27120；
-3. 两边都进世界后，客机应出现在主机身边（或集合点），主机屏幕出现客体、头顶 `player1`。
+角色、地址、口令**不是配置文件，而是启动脚本里的环境变量**：
 
-> 当前默认口令是 `changeme`（环境变量 `COOP_PASS` 可改，端口 `COOP_PORT`）。
+| 变量 | 默认 | 含义 |
+|---|---|---|
+| `COOP_ROLE` | `host` | `host` 监听 / `client` 主动连 |
+| `COOP_HOST` | `127.0.0.1` | 客机要连的主机地址 |
+| `COOP_PORT` | `27120` | 端口 |
+| `COOP_PASS` | `changeme` | 口令，两边必须一样 |
+| `COOP_NAME` | `host` / `player1` | 头顶显示的名字来源 |
+| `COOP_SESSION` | `GTA6` | 会话名 |
+
+已经准备好两个启动脚本：
+
+- 主机：`Play-Larp-2x.cmd`（`COOP_ROLE=host`、`COOP_NAME=host`）
+- 客机：`Play-Larp-2x-client.cmd`（`COOP_ROLE=client`、`COOP_NAME=player1`；**把里面的 `COOP_HOST` 改成主机的 IP**）
+
+两台都进世界后：客机出现在主机身边（或集合点），主机屏幕出现客体、头顶 `player1`。
+
+> 同一台机器要开两个实例时，客机的 `COOP_PORT` 不用改（那是**连出去**的端口），但两个实例的存档目录要分开，
+> 否则会触发存档冲突拒绝——这条规则由 §7.2 的 `save_conflict` 保证，测试里已经覆盖。
 
 ---
 
