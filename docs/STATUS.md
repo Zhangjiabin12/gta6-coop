@@ -102,3 +102,40 @@ nvwgf2umx.dll 崩溃，与插件无关；见第 65 轮记录）：
 ```powershell
 powershell -ExecutionPolicy Bypass -File D:\AAA\GTA6\_src\gta6-coop\tools\collect-logs.ps1
 ```
+
+## 2026-12-07 晚：实机验证与新增同步（本轮结果）
+
+### 已验证（实机日志为证）
+
+| 项 | 证据 |
+|---|---|
+| §4 身体造出来 | `20:32:45.802 created 0x359D743B77A1836A:0x203986B16A76D` + `visible + passive` |
+| §5 头顶名字 | `label shown screen 0.487 0.640 (body -2353.2 -5517.6)`，坐标随身体变化 |
+| §6 收到位姿 | `first pose -2350.7 -5516.7 2.9` |
+| §7 断开清理 | `20:32:49.804 body deleted (peer left)`，之后**没有**新的 `created`（孤儿身体已修） |
+| §8 镜像 | 启用时 `mirror 0xA11CE created at -2354.1 -5517.1`（集合点旁 2/4/6 m） |
+
+### 本轮新增代码
+
+| 功能 | 说明 |
+|---|---|
+| 时间跟主机（§6 state bag） | 主机每 2 s 推 `GET_CLOCK_HOURS/MINUTES`，客机 `SET_CLOCK_TIME` 应用；日志 `our clock HH:MM pushed` / `they follow the host's clock` |
+| NPC 半径滞回 | 200 m 进 / 300 m 出（`inside_interest`），单测 `the_interest_radius_has_hysteresis` |
+| 世界模型开关 | `coop-mirror.txt`（默认 0 = 主机权威，不做镜像） |
+| 客机连接目标 | `coop-client.txt`（`ip` 或 `ip:port`），角色为 client 时生效 |
+| 名字高度可调 | `coop-label.txt`（默认 0.8 m，10 Hz 热更新，不用重启） |
+| 26 项 native 探测 | 进世界 6 s 后打印 text / clock / weather / save 相关 native 是否存在 |
+
+### 还没做（明确未完成，不是"已完成"）
+
+1. **天气同步**：`SET_WEATHER_TYPE` 存在，但**读取**天气的 native 名字还没找到（已加 6 个候选进探测）；
+2. **客机禁存盘**：`SAVE_GAME` / `IS_AUTO_SAVE_IN_PROGRESS` 等已加进探测，待确认后实现拦截；
+3. **主机世界的真实同步**（任务/章节/存档全局变量）：参考实现用 36k 个 save globals 传输，我们只有 `global_ptr` 和差分探针（`coop-globaldump.txt`），尚未定位槽段；
+4. **ghost 表现升级**：目前只有走位；姿态/瞄准/蹲、载具座位、外观 model 都还没有；
+5. **门 / 载具 / 任务标记同步**：未做（`WORLD_SET` 通道已就绪）。
+
+### 部署注意
+
+- 游戏运行时替换 `coop.asi` 会写成 `coop.asi.new`，由 `Play-Larp-2x.cmd` 在下次启动时换入；
+- **旧残留的 `.new` 会把新版顶掉**：`tools\deploy.cmd` 现在会先删除它；
+- 自测（`selftest.ps1`）必须在**游戏关闭**时跑，否则 CoopBody 占用 UDP 27122 导致抓不到包。
