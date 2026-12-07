@@ -822,6 +822,38 @@ struct AlignedPair([u64; 2]);
 
 /// Reports, once, which way of asking the engine to project a world point actually answers.
 /// It runs one frame after the player exists, so the answer is in the log even with no peer.
+/// Dumps a window of script globals to the log, so the world slots can be found by comparing two
+/// runs (before and after a mission, a chapter change, or picking something up). Driven by
+/// `coop-globaldump.txt`: "start count" (decimal). Nothing happens without the file.
+unsafe fn dump_globals_once() {
+    static DONE: AtomicBool = AtomicBool::new(false);
+    if DONE.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    let Some(line) = read_setting("coop-globaldump.txt") else { return };
+    let mut it = line.split_whitespace();
+    let start: i32 = it.next().and_then(|v| v.parse().ok()).unwrap_or(0);
+    let count: i32 = it.next().and_then(|v| v.parse().ok()).unwrap_or(64).clamp(1, 4096);
+    let api = api();
+    let Some(gp) = api.global_ptr else {
+        logf!("coop: globals: this build has no global_ptr");
+        return;
+    };
+    logf!("coop: globals dump {start}..{}", start + count - 1);
+    for i in start..start + count {
+        let p = gp(i);
+        if p.is_null() {
+            continue;
+        }
+        let v = *p;
+        if v != 0 {
+            logf!("coop: global[{i}] = 0x{v:X} ({})", v as i64);
+        }
+    }
+    logf!("coop: globals dump done");
+}
+
+
 unsafe fn probe_projection(px: f32, py: f32, pz: f32) {
     const CANDIDATES: [&str; 6] = [
         "GET_SCREEN_COORD_FROM_WORLD_COORD",
@@ -2343,6 +2375,7 @@ unsafe extern "system" fn script_main(_: *mut c_void) {
                     static PROBED: AtomicBool = AtomicBool::new(false);
                     if !PROBED.swap(true, Ordering::Relaxed) {
                         probe_projection(coords[0], coords[1], coords[2]);
+        dump_globals_once();
                     }
                 }
         }
