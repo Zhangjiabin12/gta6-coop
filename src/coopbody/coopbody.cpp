@@ -142,6 +142,7 @@ unsigned long long g_body[2] = {0, 0};
 SOCKET g_sock = INVALID_SOCKET;
 bool g_killRequested = false;
 unsigned long long g_poseAt = 0;   // when the last POSE arrived
+unsigned long long g_killAt = 0;   // a CREA that arrives right after a KILL is a straggler
 
 // §8.3: mirrored actors — one local ped per actor id reported by the peer
 constexpr int kMaxMirrors = 24;
@@ -394,11 +395,16 @@ void main() {
             for (auto& p : g_pendingActors) p.id = 0;
             if (dropped) logf("%d mirror(s) dropped with the peer", dropped);
             g_want = false;   // no queued CREA may create a body after the peer left
+            g_killAt = GetTickCount64();
             if (!body_was_there) logf("no body to delete (it was already gone)");
             continue;
         }
         if (n == 4 && std::memcmp(buf, "CREA", 4) == 0) {
-            g_want = true;
+            if (g_killAt && GetTickCount64() - g_killAt < 3000) {
+                logf("CREA %.1f s after a KILL ignored", (GetTickCount64() - g_killAt) / 1000.0);
+            } else {
+                g_want = true;
+            }
             logf("create requested");
         } else if (n == 20 && std::memcmp(buf, "POSE", 4) == 0) {
             float v[4] = {};
