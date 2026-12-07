@@ -916,6 +916,36 @@ unsafe fn project_label(x: f32, y: f32, z: f32) -> (bool, f32, f32) {
 }
 
 
+/// How far above the body's reported position the name sits. Tunable from `coop-label.txt`
+/// (a single number, metres) so the offset can be dialled in without rebuilding.
+fn label_height() -> f32 {
+    static LAST: Mutex<Option<f32>> = Mutex::new(None);
+    let mut value = 0.2f32;   // the number picked in-game
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+        .unwrap_or_default();
+    for path in [
+        std::path::PathBuf::from("coop-label.txt"),
+        exe_dir.join("coop-label.txt"),
+        exe_dir.join("shvi").join("plugins").join("coop-label.txt"),
+    ] {
+        if let Ok(text) = std::fs::read_to_string(&path) {
+            if let Some(v) = text.split_whitespace().next().and_then(|v| v.parse::<f32>().ok()) {
+                value = v.clamp(-1.0, 4.0);
+                break;
+            }
+        }
+    }
+    let mut last = LAST.lock().unwrap();
+    if *last != Some(value) {
+        *last = Some(value);
+        logf!("coop: label height {value:.2} m above the body");
+    }
+    value
+}
+
+
 fn choose_anchor(
     body: Option<(f32, f32, f32)>,
     body_age_ms: u64,
@@ -2222,7 +2252,7 @@ unsafe extern "system" fn script_main(_: *mut c_void) {
             // Which argument shape the projection native wants is learned at runtime: an engine
             // build may take a packed Vector3 (two slots) or three separate floats, and the out
             // values may be two pointers or one pointer to a pair. Try them until one answers.
-            let (ok, sx, sy) = unsafe { project_label(px, py, pz + 1.0) };   // the top of the head, not 2 m above it
+            let (ok, sx, sy) = unsafe { project_label(px, py, pz + label_height()) };
             LABEL_ON.store(ok, Ordering::Relaxed);
             if ok {
                 *LABEL_NX.lock().unwrap() = sx;
