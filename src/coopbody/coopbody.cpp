@@ -261,6 +261,9 @@ void spawnBody() {
                     ENTITY::SET_ENTITY_VISIBLE(e, TRUE);
                     ENTITY::SET_ENTITY_ALPHA(e, 255, FALSE);
                     PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(e, TRUE);
+                // a ghost is a stand-in, not a target: it must not die to stray shots or be aimed at
+                ENTITY::SET_ENTITY_INVINCIBLE(e, TRUE);
+                PED::SET_PED_CAN_BE_TARGETED_WHEN_INJURED(e, FALSE);
                     TASK::CLEAR_PED_TASKS_IMMEDIATELY(e, TRUE, FALSE);
                     PED::SET_PED_CONFIG_FLAG(e, 281, FALSE);   // no random combat reactions
                     // where is it, and is it actually visible?
