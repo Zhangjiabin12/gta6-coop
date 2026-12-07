@@ -212,6 +212,9 @@ unsafe fn player_state(me: EntityRef) -> (u16, u64, u32, u16) {
 /// Only what is inside the 150 m interest radius enters the table, so the herd never carries the
 /// whole world.
 unsafe fn collect_nearby_actors(me: EntityRef) {
+    if !MIRROR_ON.load(Ordering::Relaxed) {
+        return;   // the host's world is the truth: nothing to collect
+    }
     let api = api();
     let Some(get_all) = api.world_get_all else { return };
     let mut refs = [EntityRef { lo: 0, hi: 0 }; 48];
@@ -336,6 +339,11 @@ struct SlotEntry {
 
 static SLOTS: Mutex<Vec<(u32, SlotEntry)>> = Mutex::new(Vec::new());
 static PEER_SLOT: AtomicU32 = AtomicU32::new(1);
+
+/// The host's world is the truth: the peer joins *into* it, so its NPCs are not mirrored here.
+/// Only when both games run their own world (the "bubbles" model) does mirroring make sense, and
+/// then it is switched on explicitly with coop-mirror.txt containing `1`.
+static MIRROR_ON: AtomicBool = AtomicBool::new(false);
 
 /// §8.3: actor ids already asked for. Cleared when the peer leaves, otherwise a reconnecting
 /// peer would get AMOV for mirrored bodies that no longer exist.
@@ -1060,9 +1068,26 @@ struct Config {
 fn config() -> Config {
     let env = |k: &str, d: &str| std::env::var(k).unwrap_or_else(|_| d.to_string());
     let role = env("COOP_ROLE", "host");
+    let mirror = read_setting("coop-mirror.txt").map(|v| v.starts_with('1') || v.eq_ignore_ascii_case("on")).unwrap_or(false);
+    MIRROR_ON.store(mirror, Ordering::Relaxed);
+    let host_mode = role.starts_with('h') || role.starts_with('H');
+    let env_addr = format!("{}:{}", env("COOP_HOST", "127.0.0.1"), env("COOP_PORT", "27120"));
+    // a client joins whatever coop-client.txt says ("ip" or "ip:port"); the host, and any client
+    // without that file, fall back to COOP_HOST / COOP_PORT
+    let addr = if host_mode {
+        env_addr
+    } else {
+        match read_setting("coop-client.txt") {
+            Some(line) => {
+                let first = line.split_whitespace().next().unwrap_or("127.0.0.1");
+                if first.contains(':') { first.to_string() } else { format!("{first}:27120") }
+            }
+            None => env_addr,
+        }
+    };
     Config {
-        host_mode: role.starts_with('h') || role.starts_with('H'),
-        addr: format!("{}:{}", env("COOP_HOST", "127.0.0.1"), env("COOP_PORT", "27120")),
+        host_mode,
+        addr,
         passphrase: env("COOP_PASS", "changeme"),
         nickname: env("COOP_NAME", "player"),
         session: env("COOP_SESSION", "GTA6"),
@@ -1684,6 +1709,27 @@ fn save_conflict<'a>(names: &'a [(String, String)], nickname: &str, save: &str) 
         .map(|(n, _)| n.as_str())
 }
 
+/// Reads a one-line setting file from the usual places (cwd, exe dir, shvi\plugins).
+fn read_setting(name: &str) -> Option<String> {
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+        .unwrap_or_default();
+    for path in [
+        std::path::PathBuf::from(name),
+        exe_dir.join(name),
+        exe_dir.join("shvi").join("plugins").join(name),
+    ] {
+        if let Ok(text) = std::fs::read_to_string(&path) {
+            let line = text.lines().next().unwrap_or("").trim().to_string();
+            if !line.is_empty() {
+                return Some(line);
+            }
+        }
+    }
+    None
+}
+
 fn session_spawn() -> Option<(f32, f32, f32, f32)> {
     // 1) the session spawn the user set from the panel: used as-is, it is their choice
     let exe_dir = std::env::current_exe()
@@ -1847,6 +1893,9 @@ pub(crate) fn rebuild_body() {
 /// §8.3: keep CoopBody's mirrored actors in step with the herd we received.
 /// ACRE creates, AMOV moves, ADEL deletes — all on 127.0.0.1:27122.
 fn mirror_sync(actors: &[Actor]) {
+    if !MIRROR_ON.load(Ordering::Relaxed) {
+        return;
+    }
     // one socket for the whole session: a fresh bind four times a second churns ephemeral ports
     static MIRROR_SOCK: Mutex<Option<std::net::UdpSocket>> = Mutex::new(None);
     let mut guard = MIRROR_SOCK.lock().unwrap();

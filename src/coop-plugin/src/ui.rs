@@ -220,7 +220,7 @@ fn rows() -> Vec<(String, String)> {
         (t("传送到队友", "teleport to peer").to_string(), String::new()),
         (t("把队友拉过来", "bring the peer").to_string(), String::new()),
         (
-            t("角色", "role").to_string(),
+            t("角色（启动参数）", "role (from the launcher)").to_string(),
             if crate::is_client() { t("客机", "client") } else { t("主机", "host") }.to_string(),
         ),
         (t("踢出队友", "kick the peer").to_string(), String::new()),
@@ -261,7 +261,11 @@ fn activate(index: usize) {
         }
         2 => crate::teleport_to_peer(),
         3 => crate::bring_peer(),
-        4 => crate::set_client(!crate::is_client()),
+        4 => crate::log(if crate::is_client() {
+              "coop: this instance is a client (COOP_ROLE=client); change it in the launcher, not here"
+          } else {
+              "coop: this instance is the host (COOP_ROLE=host); the client points at it with coop-client.txt"
+          }),
         5 => crate::kick_peer(),
         6 => crate::rebuild_body(),
         7 => crate::set_spawn_here(),
