@@ -659,6 +659,7 @@ static JOIN_AT: Mutex<Option<(f32, f32, f32)>> = Mutex::new(None);
 /// outputs of the projection: static, so the engine never writes into a dead stack frame
 static mut PROJ_SX: f32 = -1.0;
 static mut PROJ_SY: f32 = -1.0;
+static mut PROJ_PAIR: [f32; 2] = [-1.0, -1.0];
 
 pub(crate) fn label_at() -> Option<(f32, f32)> {
     if LABEL_ON.load(Ordering::Relaxed) {
@@ -806,6 +807,78 @@ static BODY_AT: AtomicU64 = AtomicU64::new(0);
 /// Where the body really is: CoopBody's report (fresh), else the session spawn, else the peer's pose.
 /// §5: where the name goes. The body's own report wins while it is fresh, then the session spawn,
 /// then whatever the peer claims. Pure, so the order can be tested.
+/// Projects a world point to normalised screen coordinates.
+///
+/// The engine build in use does not answer the shape we first guessed (two floats packed into one
+/// slot + two out pointers): it left both outputs at -1. So the shapes are tried in turn and the
+/// first one that answers is remembered for the rest of the session.
+unsafe fn project_label(x: f32, y: f32, z: f32) -> (bool, f32, f32) {
+    static VARIANT: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(-2); // -2 unknown, -1 nothing worked
+    let api = api();
+    let hash = engine_hash("GET_SCREEN_COORD_FROM_WORLD_COORD");
+    if api.native_exists.map_or(0, |f| f(hash)) == 0 {
+        return (false, -1.0, -1.0);
+    }
+    let (Some(init), Some(push), Some(call)) = (api.native_init, api.native_push64, api.native_call) else {
+        return (false, -1.0, -1.0);
+    };
+
+    let mut try_variant = |v: isize| -> (bool, f32, f32) {
+        PROJ_SX = -1.0;
+        PROJ_SY = -1.0;
+        PROJ_PAIR = [-1.0, -1.0];
+        (init)(hash);
+        match v {
+            0 => {
+                (push)(pack_xy(x, y));
+                (push)(fbits(z));
+                (push)(std::ptr::addr_of_mut!(PROJ_SX) as u64);
+                (push)(std::ptr::addr_of_mut!(PROJ_SY) as u64);
+            }
+            1 => {
+                (push)(pack_xy(x, y));
+                (push)(fbits(z));
+                (push)(std::ptr::addr_of_mut!(PROJ_PAIR) as u64);
+            }
+            _ => {
+                (push)(fbits(x));
+                (push)(fbits(y));
+                (push)(fbits(z));
+                (push)(std::ptr::addr_of_mut!(PROJ_SX) as u64);
+                (push)(std::ptr::addr_of_mut!(PROJ_SY) as u64);
+            }
+        }
+        (call)();
+        let (mut sx, mut sy) = (PROJ_SX, PROJ_SY);
+        if sx == -1.0 && sy == -1.0 {
+            sx = PROJ_PAIR[0];
+            sy = PROJ_PAIR[1];
+        }
+        let ok = sx > 0.0 && sx < 1.0 && sy > 0.0 && sy < 1.0;
+        (ok, sx, sy)
+    };
+
+    let known = VARIANT.load(Ordering::Relaxed);
+    if known >= 0 {
+        return try_variant(known);
+    }
+    for v in 0..3isize {
+        let (ok, sx, sy) = try_variant(v);
+        if ok {
+            VARIANT.store(v, Ordering::Relaxed);
+            logf!("coop: projection variant {v} works (screen {sx:.3} {sy:.3})");
+            return (ok, sx, sy);
+        }
+        static SAID: AtomicBool = AtomicBool::new(false);
+        if v == 2 && !SAID.swap(true, Ordering::Relaxed) {
+            logf!("coop: no projection variant answered (last raw {sx:.3} {sy:.3})");
+            VARIANT.store(-1, Ordering::Relaxed);
+        }
+    }
+    (false, -1.0, -1.0)
+}
+
+
 fn choose_anchor(
     body: Option<(f32, f32, f32)>,
     body_age_ms: u64,
@@ -2109,36 +2182,23 @@ unsafe extern "system" fn script_main(_: *mut c_void) {
             last_label = Instant::now();
             let (px, py, pz) = body_anchor();   // where the body really is
             let api = api();
-            if api.native_exists.map_or(0, |f| f(engine_hash("GET_SCREEN_COORD_FROM_WORLD_COORD"))) != 0 {
-                unsafe { PROJ_SX = -1.0; PROJ_SY = -1.0; }
-                if let (Some(init), Some(push), Some(call)) = (api.native_init, api.native_push64, api.native_call) {
-                    (init)(engine_hash("GET_SCREEN_COORD_FROM_WORLD_COORD"));
-                    (push)(pack_xy(px, py));
-                    (push)(fbits(pz + 1.9));
-                    (push)(std::ptr::addr_of_mut!(PROJ_SX) as u64);
-                    (push)(std::ptr::addr_of_mut!(PROJ_SY) as u64);
-                    (call)();
-                }
-                let (sx, sy) = unsafe { (PROJ_SX, PROJ_SY) };
-                let ok = sx > 0.0 && sx < 1.0 && sy > 0.0 && sy < 1.0;
-                // say it once per change: a missing label is otherwise invisible in the logs
-                {
-                    static SAID: Mutex<Option<(bool, i32, i32)>> = Mutex::new(None);
-                    let now = (ok, (sx * 1000.0) as i32, (sy * 1000.0) as i32);
-                    let mut last = SAID.lock().unwrap();
-                    if *last != Some(now) {
-                        *last = Some(now);
-                        logf!("coop: label {} screen {:.3} {:.3} (body {:.1} {:.1} {:.1})",
-                              if ok { "shown" } else { "hidden" }, sx, sy, px, py, pz);
-                    }
-                }
-                LABEL_ON.store(ok, Ordering::Relaxed);
-                if ok {
-                    *LABEL_NX.lock().unwrap() = sx;
-                    *LABEL_NY.lock().unwrap() = sy;
-                    if !LABEL_LOGGED.swap(true, Ordering::Relaxed) {
-                          logf!("coop: name label at {sx:.3} {sy:.3} over the body at {px:.1} {py:.1} {pz:.1}");
-                    }
+            // Which argument shape the projection native wants is learned at runtime: an engine
+            // build may take a packed Vector3 (two slots) or three separate floats, and the out
+            // values may be two pointers or one pointer to a pair. Try them until one answers.
+            let (ok, sx, sy) = unsafe { project_label(px, py, pz + 1.9) };
+            LABEL_ON.store(ok, Ordering::Relaxed);
+            if ok {
+                *LABEL_NX.lock().unwrap() = sx;
+                *LABEL_NY.lock().unwrap() = sy;
+            }
+            {
+                static SAID: Mutex<Option<(bool, i32, i32)>> = Mutex::new(None);
+                let now = (ok, (sx * 1000.0) as i32, (sy * 1000.0) as i32);
+                let mut last = SAID.lock().unwrap();
+                if *last != Some(now) {
+                    *last = Some(now);
+                    logf!("coop: label {} screen {:.3} {:.3} (body {:.1} {:.1} {:.1})",
+                          if ok { "shown" } else { "hidden" }, sx, sy, px, py, pz);
                 }
             }
         }
