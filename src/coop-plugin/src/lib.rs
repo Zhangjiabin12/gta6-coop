@@ -2368,34 +2368,25 @@ pub fn client_probe(addr: &str, passphrase: &str, name: &str, action: Option<&st
                     println!("sent kick");
                 }
                 "actors" | "actors_many" => {
-                    ACTORS.lock().unwrap().push(Actor {
-                        id: 0xA11CE,
-                        class: 1,
-                        name_hash: 0x1234,
-                        pos: [6.0, 1.5, 3.0],
-                        rot: 0.5,
-                        owner: 7,
-                        epoch: 1,
-                    });
-                    if action == "actors_many" {
-                        // three actors: enough to catch an encoder/decoder stride mismatch
+                    // put them where the test can see them: next to the session spawn (the host's place)
+                    let (cx, cy, cz) = centre.unwrap_or((0.0, 0.0, 3.0));
+                    let many = action == "actors_many";
+                    let count = if many { 3u64 } else { 1u64 };
+                    {
                         let mut list = ACTORS.lock().unwrap();
-                        for k in 1..3u64 {
+                        for k in 0..count {
                             list.push(Actor {
                                 id: 0xA11CE + k,
                                 class: 1 + k as u16,
                                 name_hash: 0x1234 + k as u32,
-                                pos: [6.0 + 2.0 * k as f32, 1.5, 3.0],
+                                pos: [cx + 2.0 * (k as f32 + 1.0), cy + 1.0, cz],
                                 rot: 0.5,
                                 owner: 7,
                                 epoch: 1 + k as u32,
                             });
                         }
-                        let n = list.len();
-                        drop(list);
-                        println!("injected {n} actors");
-                    } else {
                     }
+                    println!("injected {} actor(s) at {cx:.1} {cy:.1} {cz:.1}", count);
                     println!("injected 1 actor");
                 }
                 "world" => {
