@@ -137,6 +137,11 @@ bool g_want = false;
 bool g_have = false;
 unsigned long long g_body[2] = {0, 0};
 
+// A create can occupy the script fiber for seconds; the peer may leave in the middle of one.
+// These let the wait loop notice that without calling natives from inside it.
+SOCKET g_sock = INVALID_SOCKET;
+bool g_killRequested = false;
+
 // §8.3: mirrored actors — one local ped per actor id reported by the peer
 constexpr int kMaxMirrors = 24;
 struct Mirror {
@@ -322,6 +327,17 @@ bool makePedAt(std::uint64_t model, float x, float y, float z, float heading, un
                 return (out[0] || out[1]);
             }
         }
+        // peek a KILL every 10 frames: the caller deletes the body as soon as we return
+        if ((f % 10) == 0 && g_sock != INVALID_SOCKET) {
+            char pk[64];
+            const int pn = recvfrom(g_sock, pk, sizeof(pk), MSG_PEEK, nullptr, nullptr);
+            if (pn == 4 && std::memcmp(pk, "KILL", 4) == 0) {
+                char drop[64];
+                recvfrom(g_sock, drop, sizeof(drop), 0, nullptr, nullptr);
+                g_killRequested = true;
+                logf("KILL seen during a create; it will be honoured when the create returns");
+            }
+        }
         WAIT(0);
     }
     logf("makePedAt: task still running after 300 frames");
@@ -339,6 +355,7 @@ void main() {
     setsockopt(s, SOL_SOCKET, SO_REUSEADDR, (const char*)&reuse, sizeof(reuse));
     sockaddr_in addr{};
     addr.sin_family = AF_INET;
+    g_sock = s;   // the wait loops peek at it
     addr.sin_port = htons(27122);
     addr.sin_addr.s_addr = inet_addr("127.0.0.1");
     if (s == INVALID_SOCKET || bind(s, (sockaddr*)&addr, sizeof(addr)) != 0) { logf("cannot bind UDP 27122"); return; }
@@ -499,6 +516,24 @@ void main() {
             p.id = 0;
             break;
         }
+        // a KILL that arrived while a create was running is honoured now
+        if (g_killRequested) {
+            g_killRequested = false;
+            if (g_have) {
+                Entity e{}; e.a = g_body[0]; e.b = g_body[1];
+                Entity ref = e;
+                ENTITY::DELETE_ENTITY(reinterpret_cast<Any>(&ref));
+                g_body[0] = g_body[1] = 0;
+                g_have = false;
+                g_havePose = false;
+            }
+            int gone = 0;
+            for (auto& m : g_mirrors) { if (m.id != 0) { dropMirror(&m); ++gone; } }
+            for (auto& p : g_pendingActors) p.id = 0;
+            logf("KILL honoured after the create returned (body %s, %d mirror(s))",
+                 g_have ? "kept" : "deleted", gone);
+        }
+
         if (g_want && !g_have) {
             g_want = false;
             spawnBody();
