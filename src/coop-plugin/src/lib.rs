@@ -684,6 +684,8 @@ static LOCAL_HEALTH: AtomicI32 = AtomicI32::new(100);
 static LOCAL_VEHICLE: AtomicU64 = AtomicU64::new(0);
 static LOCAL_WEAPON: AtomicU32 = AtomicU32::new(0);
 static LOCAL_AMMO: AtomicU32 = AtomicU32::new(0);
+static LOCAL_AIMING: AtomicBool = AtomicBool::new(false);
+static LOCAL_CROUCH: AtomicBool = AtomicBool::new(false);
 static SESSION_TOKEN: Mutex<Option<u64>> = Mutex::new(None);
 static SAVE_NAMES: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new()); // (nickname, save_name)
 static OUT_MSG: Mutex<Vec<(u16, Vec<u8>)>> = Mutex::new(Vec::new());     // panel messages to send
@@ -901,7 +903,7 @@ unsafe fn probe_projection(px: f32, py: f32, pz: f32) {
     logf!("coop: projection constant 0x3374F13934AF2850: ret 0x{ret:X} out {:.3} {:.3}", PROJ_SX, PROJ_SY);
 
     // The reference implementation draws its labels with the game's own text natives. Are they here?
-    const TEXT_NATIVES: [&str; 12] = [
+    const TEXT_NATIVES: [&str; 18] = [
         "BEGIN_TEXT_COMMAND_DISPLAY_TEXT",
         "END_TEXT_COMMAND_DISPLAY_TEXT",
         "SET_TEXT_SCALE",
@@ -914,6 +916,12 @@ unsafe fn probe_projection(px: f32, py: f32, pz: f32) {
         "_CREATE_VAR_STRING",
         "VAR_STRING",
         "IS_ENTITY_ON_SCREEN",
+        "GET_CLOCK_HOURS",
+        "GET_CLOCK_MINUTES",
+        "SET_CLOCK_TIME",
+        "GET_WEATHER_TYPE_PRIOR",
+        "SET_WEATHER_TYPE_NOW_PERSIST",
+        "SET_WEATHER_TYPE_OVERTIME_PERSIST",
     ];
     for name in TEXT_NATIVES {
         logf!("coop: text native {name}: {}", if exists(engine_hash(name)) != 0 { "present" } else { "missing" });
@@ -1497,11 +1505,17 @@ fn run_session(mut stream: TcpStream, cfg: &Config, client: bool) -> std::io::Re
                                 *g = Some(n);
                                 n
                             };
-                            let mut buf: Vec<u8> = Vec::with_capacity(20);
+                            // 0.9: the pose carries stance and vehicle, the way ViceOnline does
+                            let mut flags: u32 = 0;
+                            if LOCAL_VEHICLE.load(Ordering::Relaxed) != 0 { flags |= 1 << 2; }
+                            if LOCAL_AIMING.load(Ordering::Relaxed) { flags |= 1 << 1; }
+                            if LOCAL_CROUCH.load(Ordering::Relaxed) { flags |= 1; }
+                            let mut buf: Vec<u8> = Vec::with_capacity(24);
                             buf.extend_from_slice(&0x4553_4F50u32.to_le_bytes());   // "POSE"
                             for v in [sx, sy, sz, sh] {
                                 buf.extend_from_slice(&v.to_bits().to_le_bytes());
                             }
+                            buf.extend_from_slice(&flags.to_le_bytes());
                             let _ = sock.send_to(&buf, "127.0.0.1:27122");
                         }
                     }
@@ -1734,6 +1748,40 @@ fn parse_spawn_text(text: &str) -> Option<(f32, f32, f32, f32)> {
 }
 
 /// §7.2: who (if anyone) already claims this save container.
+/// The host's time of day, read from the game. (hour, minute) or None if the natives are absent.
+unsafe fn read_clock() -> Option<(i32, i32)> {
+    let api = api();
+    let (Some(init), Some(call)) = (api.native_init, api.native_call) else { return None };
+    let mut one = |name: &str| -> Option<i32> {
+        (init)(engine_hash(name));
+        let r = (call)();
+        if r.is_null() { None } else { Some((*r & 0xFF) as i32) }
+    };
+    let h = one("GET_CLOCK_HOURS")?;
+    let m = one("GET_CLOCK_MINUTES")?;
+    Some((h, m))
+}
+
+/// Applies the host's time to this game.
+unsafe fn apply_clock(hour: i32, minute: i32) {
+    let api = api();
+    let (Some(init), Some(push), Some(call)) =
+        (api.native_init, api.native_push64, api.native_call)
+    else {
+        return;
+    };
+    (init)(engine_hash("SET_CLOCK_TIME"));
+    (push)(hour as u64);
+    (push)(minute as u64);
+    (push)(0u64);
+    (push)(0u64);
+    (call)();
+}
+
+/// §6: the host broadcasts its clock as a world key; the peer applies it.
+const KEY_CLOCK: u64 = 0xC10C_0001;
+
+
 fn save_conflict<'a>(names: &'a [(String, String)], nickname: &str, save: &str) -> Option<&'a str> {
     names
         .iter()
