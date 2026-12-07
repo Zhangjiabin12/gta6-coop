@@ -15,6 +15,11 @@ param(
   [string]$GameDir = "D:\AAA\GTA6\_dl\larp"
 )
 
+# the mirror path is what this test checks; it is off by default in the game folder
+$mirrorFile = Join-Path $GameDir "coop-mirror.txt"
+$mirrorWas = if (Test-Path $mirrorFile) { (Get-Content $mirrorFile -Raw).Trim() } else { $null }
+Set-Content $mirrorFile "1" -Encoding ascii
+
 $bot = Join-Path $Plugins 'coopbot.exe'
 if (-not (Test-Path $bot)) { Write-Host "coopbot.exe not found at $bot" -ForegroundColor Red; exit 1 }
 
@@ -54,7 +59,7 @@ if (Test-Path $cap) {
   }
 }
 
-$expect = @{ CREA = @{ min = 2; len = 4 }; SPWN = @{ min = 1; len = 16 }; POSE = @{ min = 10; len = 20 }; KILL = @{ min = 1; len = 4 } }
+$expect = @{ CREA = @{ min = 2; len = 4 }; SPWN = @{ min = 1; len = 16 }; POSE = @{ min = 10; len = 24 }; KILL = @{ min = 1; len = 4 } }
 $fail = 0
 Write-Host ""
 Write-Host "packet  expected          found  result"
@@ -135,6 +140,9 @@ if (-not $acreOk) { $fail++ }
 if (-not $nearOk) { $fail++ }
 
 Write-Host ""
+if ($null -eq $mirrorWas) { Remove-Item $mirrorFile -Force -ErrorAction SilentlyContinue }
+else { Set-Content $mirrorFile $mirrorWas -Encoding ascii }
+
 if ($fail -eq 0) { Write-Host "SELFTEST PASS - the plugin and CoopBody speak the same protocol" -ForegroundColor Green; exit 0 }
 Write-Host "SELFTEST FAIL ($fail item(s)) - see $cap" -ForegroundColor Red
 exit 1

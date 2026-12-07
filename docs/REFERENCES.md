@@ -75,3 +75,30 @@ gone on the host
 | epoch / 世界重置 | 有 | ❌ 未做 |
 | 存档保护（客机不存） | 有 | ⚠️ 只做了"记录不覆盖" |
 | 门/载具/任务标记同步 | 有 | ❌ 未做（`WORLD_*` 通道已就绪） |
+
+## 4. FiveM（GTA V 的联机框架，只作架构参考）
+
+官网要点（fivem.net，抓到的事实）：
+
+- 仅支持 **GTA V Legacy / Enhanced（PC）**，主机平台明确不支持；
+- 「Sync quality: FiveM uses **Rockstar Games' network code** with improvements」——它的同步质量来自**复用
+  R* 自己的网络代码**，不是自研协议；
+- 有 **OneSync**：面向高玩家人数的实体同步（按玩家裁剪 + 实体归属/迁移）；
+- 服务端脚本（Lua / JS / C#）、资源流式下发、state bags。
+
+**对我们有用的四条设计**（代码用不上，GTA VI 不归它管）：
+
+1. **服务端/主机是权威**，客户端只负责表现；
+2. **每个实体同一时刻只有一个 owner**，换 owner 就是"迁移"，避免两头同时模拟；
+3. **每个玩家按半径裁剪**（culling），远处不同步；
+4. **state bags**：世界级键值（时间、天气、门、任务阶段）由权威方写，其他人订阅。
+
+我们已有的对应物：
+
+| FiveM | 我们 |
+|---|---|
+| 服务端权威 | 主机权威（`coop-mirror.txt=0` 时不做镜像） |
+| 客户端表现（ghost） | `CoopBody` 的 body |
+| 裁剪半径 | `collect_nearby_actors` 的 150 m（待加 200/300 滞回） |
+| state bags | `WORLD_PART` / `WORLD_SET` 通道（每 5 s 可推一次） |
+| 实体 owner 迁移 | ❌ 未做（开启镜像后需要） |
