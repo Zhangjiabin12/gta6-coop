@@ -141,6 +141,7 @@ unsigned long long g_body[2] = {0, 0};
 // These let the wait loop notice that without calling natives from inside it.
 SOCKET g_sock = INVALID_SOCKET;
 bool g_killRequested = false;
+unsigned long long g_poseAt = 0;   // when the last POSE arrived
 
 // §8.3: mirrored actors — one local ped per actor id reported by the peer
 constexpr int kMaxMirrors = 24;
@@ -392,17 +393,19 @@ void main() {
             }
             for (auto& p : g_pendingActors) p.id = 0;
             if (dropped) logf("%d mirror(s) dropped with the peer", dropped);
+            g_want = false;   // no queued CREA may create a body after the peer left
             if (!body_was_there) logf("no body to delete (it was already gone)");
             continue;
         }
         if (n == 4 && std::memcmp(buf, "CREA", 4) == 0) {
             g_want = true;
-                logf("create requested");
+            logf("create requested");
         } else if (n == 20 && std::memcmp(buf, "POSE", 4) == 0) {
             float v[4] = {};
             std::memcpy(v, buf + 4, 16);
             g_pose = Vec3{v[0], v[1], v[2]};
             g_havePose = true;
+            g_poseAt = GetTickCount64();
         } else if (n == 20 && std::memcmp(buf, "ACRE", 4) == 0) {
             unsigned int id = 0; float v[3] = {};
             std::memcpy(&id, buf + 4, 4); std::memcpy(v, buf + 8, 12);
@@ -445,6 +448,7 @@ void main() {
                 TASK::CLEAR_PED_TASKS_IMMEDIATELY(e, TRUE, FALSE);
             }
         }
+        if (g_have && g_havePose && g_poseAt && GetTickCount64() - g_poseAt > 2000) { g_havePose = false; }
         if (g_have && g_havePose) {
             // a pose that is hundreds of metres from the join place is not where this peer really is
             if (g_haveSpawn) {
@@ -532,6 +536,7 @@ void main() {
             for (auto& p : g_pendingActors) p.id = 0;
             logf("KILL honoured after the create returned (body %s, %d mirror(s))",
                  g_have ? "kept" : "deleted", gone);
+                 g_want = false;   // and no queued create may revive it
         }
 
         if (g_want && !g_have) {
