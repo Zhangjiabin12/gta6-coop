@@ -730,7 +730,8 @@ pub fn start() {
                         let sw = GetSystemMetrics(SM_CXSCREEN) as f32;
                         let sh = GetSystemMetrics(SM_CYSCREEN) as f32;
                         let px = (nx * sw) as i32 - LABEL_W / 2;
-                        let py = (ny * sh) as i32 - LABEL_H - 8;
+                        // the projected point is the top of the head: put the text just above it
+                        let py = (ny * sh) as i32 - LABEL_H + 10;
                         let name = crate::peer_name();
                         let shown = if name.is_empty() { "队友".to_string() } else { name };
                         paint_label(lmem, lbits, &shown);

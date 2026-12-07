@@ -2222,7 +2222,7 @@ unsafe extern "system" fn script_main(_: *mut c_void) {
             // Which argument shape the projection native wants is learned at runtime: an engine
             // build may take a packed Vector3 (two slots) or three separate floats, and the out
             // values may be two pointers or one pointer to a pair. Try them until one answers.
-            let (ok, sx, sy) = unsafe { project_label(px, py, pz + 1.9) };
+            let (ok, sx, sy) = unsafe { project_label(px, py, pz + 1.0) };   // the top of the head, not 2 m above it
             LABEL_ON.store(ok, Ordering::Relaxed);
             if ok {
                 *LABEL_NX.lock().unwrap() = sx;
