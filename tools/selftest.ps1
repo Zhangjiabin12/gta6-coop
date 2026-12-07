@@ -20,6 +20,14 @@ $mirrorFile = Join-Path $GameDir "coop-mirror.txt"
 $mirrorWas = if (Test-Path $mirrorFile) { (Get-Content $mirrorFile -Raw).Trim() } else { $null }
 Set-Content $mirrorFile "1" -Encoding ascii
 
+# the UDP capture needs port 27122, which CoopBody owns while the game runs
+$game = Get-Process larp, game_scarlett_master -ErrorAction SilentlyContinue
+if ($game) {
+  Write-Host "the game must be closed: CoopBody holds UDP 27122 while it runs." -ForegroundColor Red
+  Write-Host ("  close it (or run this before play.ps1) and try again; game PID " + $game.Id)
+  exit 2
+}
+
 $bot = Join-Path $Plugins 'coopbot.exe'
 if (-not (Test-Path $bot)) { Write-Host "coopbot.exe not found at $bot" -ForegroundColor Red; exit 1 }
 

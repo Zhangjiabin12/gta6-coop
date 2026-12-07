@@ -64,6 +64,8 @@ test frame_tests::the_name_follows_the_body             ... ok   名字锚点顺
 
 ## 0.5 协议自测（不需要游戏，10 秒）
 
+> **游戏必须关掉**：CoopBody 运行时占用 UDP 27122，自测抓不到包。当前版本会直接提示并退出（exit 2）。
+
 一条命令跑完，脚本在 `tools\selftest.ps1`：
 
 ```powershell
