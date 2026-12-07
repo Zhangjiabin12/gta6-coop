@@ -136,3 +136,25 @@ NETWORK_IS_PLAYER_A_PARTICIPANT(int)0x4834287BC35A7093
 4. **`PrepareBody` 里调了不存在的 native** → `invoker: native … faulted (bad arguments?)`，随后**黑屏**（渲染被破坏）。结论：身体不需要 mission-entity 标记也能被任务驱动。
 5. **未流式加载的模型 + TLS 上下文** → 引擎在创建里去等流式加载，而线程被我们占着 → **卡死**。
 6. **PowerShell 里改 C++ 源码**：缩进不匹配导致 `if (...) Probe();` 没插进去，匿名命名空间里的函数被编译器**整段丢弃**（DLL 里搜不到字符串）。改完一定验证产物字符串。
+
+## 世界坐标 → 屏幕坐标（头顶名字用）
+
+参考实现 `vicex-coop`（`src/gta6/GameActions.cpp` 的 `GameActions::Project`）用的是**常量哈希**，
+不是名字查找：
+
+```cpp
+constexpr std::uint64_t kGetScreenCoordFromWorldCoord = 0x3374F13934AF2850;
+
+alignas(16) std::uint64_t sx[2] = {}, sy[2] = {};
+const std::uint64_t args[4] = {PackXy(x, y), FloatBits(z),
+                               (std::uint64_t)sx, (std::uint64_t)sy};
+std::uint64_t ok[4] = {};
+Native(kGetScreenCoordFromWorldCoord, args, 4, ok);
+if ((ok[0] & 0xFF) == 0) return false;          // 成功与否在返回值里
+out[0] = AsFloat(sx[0]);                        // 低 32 位当 f32
+out[1] = AsFloat(sy[0]);
+```
+
+我们先前用 `engine_hash("GET_SCREEN_COORD_FROM_WORLD_COORD")` 去查，查到的不是这个 native，
+所以两个输出一直是 `-1.000 -1.000`，名字永远显示不出来（2026-12-07 第 78 轮实测确认）。
+现在改成同一个常量哈希、同样的 4 参数、16 字节对齐的 `u64[2]` 输出槽，并用返回值低位判断成功。

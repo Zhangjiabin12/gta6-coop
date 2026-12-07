@@ -804,78 +804,44 @@ static BODY_POS: Mutex<Option<(f32, f32, f32)>> = Mutex::new(None);
 static SMOOTH_POSE: Mutex<Option<(f32, f32, f32, f32)>> = Mutex::new(None);
 static BODY_AT: AtomicU64 = AtomicU64::new(0);
 
-/// Where the body really is: CoopBody's report (fresh), else the session spawn, else the peer's pose.
-/// §5: where the name goes. The body's own report wins while it is fresh, then the session spawn,
-/// then whatever the peer claims. Pure, so the order can be tested.
-/// Projects a world point to normalised screen coordinates.
-///
-/// The engine build in use does not answer the shape we first guessed (two floats packed into one
-/// slot + two out pointers): it left both outputs at -1. So the shapes are tried in turn and the
-/// first one that answers is remembered for the rest of the session.
+/// World → screen, exactly as vicex-coop does it (src/gta6/GameActions.cpp, Project):
+/// the native is addressed by its constant 0x3374F13934AF2850 — the name-based lookup used before
+/// resolved to something else and left the outputs untouched — the point goes in as a packed xy
+/// slot plus z, the two results are 16-byte-aligned u64 slots, and success comes back in the
+/// native's return value, not in the outputs.
+#[repr(align(16))]
+struct AlignedPair([u64; 2]);
+
 unsafe fn project_label(x: f32, y: f32, z: f32) -> (bool, f32, f32) {
-    static VARIANT: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(-2); // -2 unknown, -1 nothing worked
+    const GET_SCREEN_COORD: u64 = 0x3374_F139_34AF_2850;
     let api = api();
-    let hash = engine_hash("GET_SCREEN_COORD_FROM_WORLD_COORD");
-    if api.native_exists.map_or(0, |f| f(hash)) == 0 {
-        return (false, -1.0, -1.0);
-    }
     let (Some(init), Some(push), Some(call)) = (api.native_init, api.native_push64, api.native_call) else {
         return (false, -1.0, -1.0);
     };
+    let mut sx = AlignedPair([0, 0]);
+    let mut sy = AlignedPair([0, 0]);
 
-    let mut try_variant = |v: isize| -> (bool, f32, f32) {
-        PROJ_SX = -1.0;
-        PROJ_SY = -1.0;
-        PROJ_PAIR = [-1.0, -1.0];
-        (init)(hash);
-        match v {
-            0 => {
-                (push)(pack_xy(x, y));
-                (push)(fbits(z));
-                (push)(std::ptr::addr_of_mut!(PROJ_SX) as u64);
-                (push)(std::ptr::addr_of_mut!(PROJ_SY) as u64);
-            }
-            1 => {
-                (push)(pack_xy(x, y));
-                (push)(fbits(z));
-                (push)(std::ptr::addr_of_mut!(PROJ_PAIR) as u64);
-            }
-            _ => {
-                (push)(fbits(x));
-                (push)(fbits(y));
-                (push)(fbits(z));
-                (push)(std::ptr::addr_of_mut!(PROJ_SX) as u64);
-                (push)(std::ptr::addr_of_mut!(PROJ_SY) as u64);
-            }
-        }
-        (call)();
-        let (mut sx, mut sy) = (PROJ_SX, PROJ_SY);
-        if sx == -1.0 && sy == -1.0 {
-            sx = PROJ_PAIR[0];
-            sy = PROJ_PAIR[1];
-        }
-        let ok = sx > 0.0 && sx < 1.0 && sy > 0.0 && sy < 1.0;
-        (ok, sx, sy)
-    };
+    (init)(GET_SCREEN_COORD);
+    (push)(pack_xy(x, y));
+    (push)(fbits(z));
+    (push)(std::ptr::addr_of_mut!(sx) as u64);
+    (push)(std::ptr::addr_of_mut!(sy) as u64);
+    let r = (call)();
+    let returned = if r.is_null() { 0u64 } else { *r };
+    let (fx, fy) = (f32::from_bits(sx.0[0] as u32), f32::from_bits(sy.0[0] as u32));
+    let ok = (returned & 0xFF) != 0
+        && fx.is_finite()
+        && fy.is_finite()
+        && fx > -0.5
+        && fx < 1.5
+        && fy > -0.5
+        && fy < 1.5;
 
-    let known = VARIANT.load(Ordering::Relaxed);
-    if known >= 0 {
-        return try_variant(known);
+    static SAID: AtomicBool = AtomicBool::new(false);
+    if !SAID.swap(true, Ordering::Relaxed) {
+        logf!("coop: project({x:.1} {y:.1} {z:.1}) -> {fx:.3} {fy:.3} ret 0x{returned:X} ok={ok}");
     }
-    for v in 0..3isize {
-        let (ok, sx, sy) = try_variant(v);
-        if ok {
-            VARIANT.store(v, Ordering::Relaxed);
-            logf!("coop: projection variant {v} works (screen {sx:.3} {sy:.3})");
-            return (ok, sx, sy);
-        }
-        static SAID: AtomicBool = AtomicBool::new(false);
-        if v == 2 && !SAID.swap(true, Ordering::Relaxed) {
-            logf!("coop: no projection variant answered (last raw {sx:.3} {sy:.3})");
-            VARIANT.store(-1, Ordering::Relaxed);
-        }
-    }
-    (false, -1.0, -1.0)
+    (ok, fx, fy)
 }
 
 
