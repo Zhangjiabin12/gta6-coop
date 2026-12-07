@@ -812,6 +812,56 @@ static BODY_AT: AtomicU64 = AtomicU64::new(0);
 #[repr(align(16))]
 struct AlignedPair([u64; 2]);
 
+/// Reports, once, which way of asking the engine to project a world point actually answers.
+/// It runs one frame after the player exists, so the answer is in the log even with no peer.
+unsafe fn probe_projection(px: f32, py: f32, pz: f32) {
+    const CANDIDATES: [&str; 6] = [
+        "GET_SCREEN_COORD_FROM_WORLD_COORD",
+        "GET_SCREEN_COORD_FROM_WORLD_COORD_2",
+        "GET_SCREEN_COORD_FROM_WORLD_COORD_3",
+        "_GET_SCREEN_COORD_FROM_WORLD_COORD",
+        "GET_SCREEN_COORD_FROM_WORLD_COORD_0",
+        "GET_SCREEN_COORD_FROM_WORLD_COORD_1",
+    ];
+    let api = api();
+    let (Some(exists), Some(init), Some(push), Some(call)) =
+        (api.native_exists, api.native_init, api.native_push64, api.native_call)
+    else {
+        return;
+    };
+    for name in CANDIDATES {
+        let h = engine_hash(name);
+        if exists(h) == 0 {
+            logf!("coop: projection {name}: not in this build");
+            continue;
+        }
+        PROJ_SX = -1.0;
+        PROJ_SY = -1.0;
+        (init)(h);
+        (push)(pack_xy(px, py));
+        (push)(fbits(pz));
+        (push)(std::ptr::addr_of_mut!(PROJ_SX) as u64);
+        (push)(std::ptr::addr_of_mut!(PROJ_SY) as u64);
+        let r = (call)();
+        let ret = if r.is_null() { 0 } else { *r };
+        let (sx, sy) = (PROJ_SX, PROJ_SY);
+        logf!("coop: projection {name}: ret 0x{ret:X} out {sx:.3} {sy:.3}");
+    }
+    // the constant vicex-coop uses, addressed the way shvi addresses natives
+    let h = 0x3374_F139_34AF_2850u64;
+    PROJ_SX = -1.0;
+    PROJ_SY = -1.0;
+    (init)(h);
+    (push)(pack_xy(px, py));
+    (push)(fbits(pz));
+    (push)(std::ptr::addr_of_mut!(PROJ_SX) as u64);
+    (push)(std::ptr::addr_of_mut!(PROJ_SY) as u64);
+    let r = (call)();
+    let ret = if r.is_null() { 0 } else { *r };
+    logf!("coop: projection constant 0x3374F13934AF2850: ret 0x{ret:X} out {:.3} {:.3}", PROJ_SX, PROJ_SY);
+}
+
+
 unsafe fn project_label(x: f32, y: f32, z: f32) -> (bool, f32, f32) {
     const GET_SCREEN_COORD: u64 = 0x3374_F139_34AF_2850;
     let api = api();
@@ -2142,6 +2192,10 @@ unsafe extern "system" fn script_main(_: *mut c_void) {
 
         if !POSE_PROVED.swap(true, Ordering::Relaxed) {
             logf!("coop: player ref {:#X}:{:#X} at {:.1} {:.1} {:.1}", me.lo, me.hi, coords[0], coords[1], coords[2]);
+            static PROBED: AtomicBool = AtomicBool::new(false);
+            if !PROBED.swap(true, Ordering::Relaxed) {
+                probe_projection(coords[0], coords[1], coords[2]);
+            }
         }
         // the peer's name sits over their head: project the body up 2 m, 10 Hz
         if peer_connected && BODY_POS.lock().unwrap().is_some() && last_label.elapsed() >= Duration::from_millis(100) {
