@@ -921,7 +921,7 @@ unsafe fn probe_projection(px: f32, py: f32, pz: f32) {
     logf!("coop: projection constant 0x3374F13934AF2850: ret 0x{ret:X} out {:.3} {:.3}", PROJ_SX, PROJ_SY);
 
     // The reference implementation draws its labels with the game's own text natives. Are they here?
-    const TEXT_NATIVES: [&str; 18] = [
+    const TEXT_NATIVES: [&str; 28] = [
         "BEGIN_TEXT_COMMAND_DISPLAY_TEXT",
         "END_TEXT_COMMAND_DISPLAY_TEXT",
         "SET_TEXT_SCALE",
@@ -940,6 +940,16 @@ unsafe fn probe_projection(px: f32, py: f32, pz: f32) {
         "GET_WEATHER_TYPE_PRIOR",
         "SET_WEATHER_TYPE_NOW_PERSIST",
         "SET_WEATHER_TYPE_OVERTIME_PERSIST",
+        "GET_WEATHER_TYPE_NOW",
+        "GET_WEATHER_TYPE",
+        "_GET_WEATHER_TYPE",
+        "NEXT_WEATHER_TYPE",
+        "SET_WEATHER_TYPE",
+        "SET_WEATHER_TYPE_OVERTIME_PERSIST",
+        "SAVE_GAME",
+        "IS_AUTO_SAVE_IN_PROGRESS",
+        "SET_AUTOSAVE_DISABLED",
+        "IS_SAVING_GAME",
     ];
     for name in TEXT_NATIVES {
         logf!("coop: text native {name}: {}", if exists(engine_hash(name)) != 0 { "present" } else { "missing" });
