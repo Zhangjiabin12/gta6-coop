@@ -2192,10 +2192,6 @@ unsafe extern "system" fn script_main(_: *mut c_void) {
 
         if !POSE_PROVED.swap(true, Ordering::Relaxed) {
             logf!("coop: player ref {:#X}:{:#X} at {:.1} {:.1} {:.1}", me.lo, me.hi, coords[0], coords[1], coords[2]);
-            static PROBED: AtomicBool = AtomicBool::new(false);
-            if !PROBED.swap(true, Ordering::Relaxed) {
-                probe_projection(coords[0], coords[1], coords[2]);
-            }
         }
         // the peer's name sits over their head: project the body up 2 m, 10 Hz
         if peer_connected && BODY_POS.lock().unwrap().is_some() && last_label.elapsed() >= Duration::from_millis(100) {
@@ -2242,6 +2238,13 @@ unsafe extern "system" fn script_main(_: *mut c_void) {
                 if peer.connected { "linked" } else { "waiting" },
                 ATTEMPTS.load(Ordering::Relaxed)
             );
+                // once, now that the player's own position is known to be readable
+                {
+                    static PROBED: AtomicBool = AtomicBool::new(false);
+                    if !PROBED.swap(true, Ordering::Relaxed) {
+                        probe_projection(coords[0], coords[1], coords[2]);
+                    }
+                }
         }
 
         if let Some(wait) = api().script_wait {
