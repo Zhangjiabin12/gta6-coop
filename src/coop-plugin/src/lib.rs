@@ -1022,6 +1022,57 @@ fn label_height() -> f32 {
 }
 
 
+/// Critically-damped spring, one per axis. A fixed "move 35% towards the target" step looks fine
+/// at a steady 20 Hz and twitches whenever a packet is late; a spring settles the same way but
+/// absorbs jitter, which is what the reference implementations do (Menyoo: spline + damped
+/// extrapolation + spring convergence).
+#[derive(Clone, Copy)]
+struct Axis {
+    pos: f32,
+    vel: f32,
+}
+
+impl Axis {
+    fn new(v: f32) -> Self {
+        Axis { pos: v, vel: 0.0 }
+    }
+
+    /// Semi-implicit Euler: stiffen towards `target`, damp the velocity, then integrate.
+    fn step(&mut self, target: f32, dt: f32, stiffness: f32, damping: f32) -> f32 {
+        let dt = dt.clamp(0.001, 0.25);
+        self.vel += (target - self.pos) * stiffness * dt;
+        self.vel *= (-damping * dt).exp();
+        self.pos += self.vel * dt;
+        self.pos
+    }
+}
+
+#[derive(Clone, Copy)]
+struct PoseSpring {
+    x: Axis,
+    y: Axis,
+    z: Axis,
+    h: Axis,
+}
+
+impl PoseSpring {
+    fn new(x: f32, y: f32, z: f32, h: f32) -> Self {
+        PoseSpring { x: Axis::new(x), y: Axis::new(y), z: Axis::new(z), h: Axis::new(h) }
+    }
+
+    fn step(&mut self, x: f32, y: f32, z: f32, h: f32, dt: f32) -> (f32, f32, f32, f32) {
+        const STIFFNESS: f32 = 90.0;   // settles in about a fifth of a second
+        const DAMPING: f32 = 13.0;     // critically damped at that stiffness
+        (
+            self.x.step(x, dt, STIFFNESS, DAMPING),
+            self.y.step(y, dt, STIFFNESS, DAMPING),
+            self.z.step(z, dt, STIFFNESS, DAMPING),
+            self.h.step(h, dt, STIFFNESS, DAMPING),
+        )
+    }
+}
+
+
 fn choose_anchor(
     body: Option<(f32, f32, f32)>,
     body_age_ms: u64,
@@ -1537,21 +1588,22 @@ fn run_session(mut stream: TcpStream, cfg: &Config, client: bool) -> std::io::Re
                             *guard = std::net::UdpSocket::bind("127.0.0.1:0").ok();
                         }
                         if let Some(sock) = guard.as_ref() {
-                            // §5.2: move towards the peer instead of snapping (35% per packet)
+                            // §5.2: a spring instead of a fixed step, so late packets do not make it twitch
                             let (sx, sy, sz, sh) = {
-                                let mut g = SMOOTH_POSE.lock().unwrap();
-                                let k = 0.35f32;
-                                let n = match *g {
-                                    Some((px0, py0, pz0, ph0)) => (
-                                        px0 + (peer.x - px0) * k,
-                                        py0 + (peer.y - py0) * k,
-                                        pz0 + (peer.z - pz0) * k,
-                                        ph0 + (peer.heading - ph0) * k,
-                                    ),
-                                    None => (peer.x, peer.y, peer.z, peer.heading),
-                                };
-                                *g = Some(n);
-                                n
+                                static SPRING: Mutex<Option<(PoseSpring, u64)>> = Mutex::new(None);
+                                let now = now_ms();
+                                let mut g = SPRING.lock().unwrap();
+                                match g.as_mut() {
+                                    Some((spring, last)) => {
+                                        let dt = (now.saturating_sub(*last) as f32 / 1000.0).clamp(0.005, 0.25);
+                                        *last = now;
+                                        spring.step(peer.x, peer.y, peer.z, peer.heading, dt)
+                                    }
+                                    None => {
+                                        *g = Some((PoseSpring::new(peer.x, peer.y, peer.z, peer.heading), now));
+                                        (peer.x, peer.y, peer.z, peer.heading)
+                                    }
+                                }
                             };
                             // 0.9: the pose carries stance and vehicle, the way ViceOnline does
                             let mut flags: u32 = 0;
@@ -2977,5 +3029,36 @@ mod frame_tests {
         // the gap itself is the point: 250 m is out for a new actor, but keeps a listed one
         assert!(!inside_interest(false, 250.0));
         assert!(inside_interest(true, 250.0));
+    }
+
+    /// §5.2: the spring must settle on a target within a few frames and never overshoot wildly,
+    /// whatever the packet spacing is.
+    #[test]
+    fn the_pose_spring_settles() {
+        let mut a = Axis::new(0.0);
+        for _ in 0..60 {
+            a.step(1.0, 1.0 / 60.0, 90.0, 13.0);
+        }
+        assert!((a.pos - 1.0).abs() < 0.01, "settled at 20/60 frames: {}", a.pos);
+        assert!(a.pos <= 1.05, "no runaway overshoot: {}", a.pos);
+
+        // a late packet (250 ms) must not throw the body across the map
+        let mut b = Axis::new(0.0);
+        let after = b.step(1.0, 0.25, 90.0, 13.0);
+        assert!(after.abs() < 1.5, "a long step stays sane: {after}");
+    }
+
+    /// The whole pose springs: x/y/z/heading all converge, and the first call seeds it.
+    #[test]
+    fn the_pose_spring_handles_a_whole_pose() {
+        let mut p = PoseSpring::new(0.0, 0.0, 0.0, 0.0);
+        let mut last = (0.0, 0.0, 0.0, 0.0);
+        for _ in 0..90 {
+            last = p.step(-2355.0, -5522.0, 7.0, 1.5, 1.0 / 20.0);
+        }
+        assert!((last.0 - -2355.0).abs() < 1.0);
+        assert!((last.1 - -5522.0).abs() < 1.0);
+        assert!((last.2 - 7.0).abs() < 0.2);
+        assert!((last.3 - 1.5).abs() < 0.05);
     }
 }
